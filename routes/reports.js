@@ -320,6 +320,40 @@ router.get('/filters', async (req, res) => {
   }
 });
 
+// GET /api/reports/checklist?from=&to=&user_id=   - the Start-Day field-work checklist (helmet / i-Card / brochure / samples), day by day and per MR
+router.get('/checklist', requireStaff, async (req, res) => {
+  const from = req.query.from || addDays(istToday(), -29), to = req.query.to || istToday();
+  if (!validDate(from) || !validDate(to)) return res.status(400).json({ error: 'from and to must be dates like 2026-10-06.' });
+  if (from > to) return res.status(400).json({ error: 'The start date must be on or before the end date.' });
+  if (addDays(from, 366) < to) return res.status(400).json({ error: 'Choose a range of one year or less.' });
+  if (req.query.user_id && !isId(req.query.user_id)) return res.status(400).json({ error: 'user_id must be a number' });
+  const p = [from, to], where = [`wd.work_date BETWEEN $1 AND $2`, `wd.day_type = 'field_work'`];
+  if (req.query.user_id) { p.push(Number(req.query.user_id)); where.push(`wd.user_id = $${p.length}`); }
+  try {
+    const { rows } = await pool.query(
+      `SELECT wd.work_date::text AS work_date, wd.user_id, u.full_name AS mr_name, wd.started_at, wd.checklist
+       FROM work_days wd JOIN users u ON u.id = wd.user_id WHERE ${where.join(' AND ')} ORDER BY wd.work_date DESC, u.full_name`, p);
+    const KEYS = ['helmet', 'icard', 'brochure', 'samples'];
+    const by = new Map();
+    for (const r of rows) {
+      if (!by.has(r.user_id)) by.set(r.user_id, { user_id: r.user_id, mr_name: r.mr_name, field_days: 0, answered: 0, all_yes: 0, with_no: 0, not_reported: 0, no_helmet: 0, no_icard: 0, no_brochure: 0, no_samples: 0, last_no_date: null });
+      const m = by.get(r.user_id); m.field_days++;
+      const c = r.checklist;
+      if (!c) { m.not_reported++; continue; }
+      m.answered++;
+      const misses = KEYS.filter(k => c[k] === false);
+      if (misses.length) { m.with_no++; if (!m.last_no_date || r.work_date > m.last_no_date) m.last_no_date = r.work_date; } else m.all_yes++;
+      misses.forEach(k => { m['no_' + k]++; });
+    }
+    const people = [...by.values()].sort((a, b) => b.with_no - a.with_no || a.mr_name.localeCompare(b.mr_name));
+    const t = (k) => people.reduce((n, m) => n + m[k], 0);
+    res.json({ from, to, rows, people, summary: { field_days: t('field_days'), answered: t('answered'), all_yes: t('all_yes'), with_no: t('with_no'), not_reported: t('not_reported') } });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not load the checklist report' });
+  }
+});
+
 // ===== MR day times: when each MR started and ended each day =====
 // GET /api/reports/day-times?from=&to=&user_id=&day_type=&limit=   (Admin / Super User)
 router.get('/day-times', requireStaff, async (req, res) => {

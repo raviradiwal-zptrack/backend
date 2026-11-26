@@ -66,8 +66,8 @@ async function schemaStatus() {
   return schemaCache;
 }
 app.get('/api/health', async (req, res) => {
-  try { res.json({ status: 'ok', env: process.env.APP_ENV || 'production', schema: await schemaStatus() }); }
-  catch (e) { res.json({ status: 'ok', schema: { ok: null, missing: [], upgrade: null } }); }   // the server is up even if the check itself could not run
+  try { res.json({ status: 'ok', version: require('./package.json').version, env: process.env.APP_ENV || 'production', schema: await schemaStatus() }); }
+  catch (e) { res.json({ status: 'ok', version: require('./package.json').version, schema: { ok: null, missing: [], upgrade: null } }); }   // the server is up even if the check itself could not run
 });
 
 app.use('/api/auth', authRoutes);
