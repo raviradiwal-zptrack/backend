@@ -1,6 +1,6 @@
 // Prints the SQL that creates your FIRST admin login. Run it once, paste the
 // output into the Neon SQL Editor. Every other user is added later from the
-// admin portal's Users screen.
+// ZMC's Users screen.
 //
 //   node scripts/create-admin-sql.js 'ravi.admin' 'Ravi Adiwal' 'YourStrongPassword'
 //

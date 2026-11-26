@@ -49,7 +49,7 @@ router.get('/:id/stock/log', async (req, res) => {
 
 // ===== Stock rules =====
 //  - An MR can only record "Counted on shelf" (entry_type 'check'): it sets what is on the shelf.
-//  - Newly delivered stock ('supply') is for the ADMIN only (recorded from the admin portal).
+//  - Newly delivered stock ('supply') is for the ADMIN only (recorded from the ZMC).
 //  - "Sold since last visit" ('sold') has been removed: it is refused for everyone. Old entries stay in the history.
 //  - Every count / delivery is ONE event (who, when, which products, optional note and optional photo or selfie as evidence)
 //    that appears in the Stock tab AND in the Comments history of the chemist.

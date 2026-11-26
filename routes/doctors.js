@@ -402,7 +402,7 @@ router.delete('/:id', requireAdmin, async (req, res) => {
 
 // POST /api/doctors/:id/flag  { reason }
 // Any MR can flag a doctor record as wrong/invalid — they cannot delete
-// it themselves. An admin reviews flagged records in the admin portal
+// it themselves. An admin reviews flagged records in the ZMC
 // and decides whether to delete (DELETE above) or clear the flag.
 router.post('/:id/flag', async (req, res) => {
   const { reason } = req.body;

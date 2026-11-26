@@ -19,7 +19,7 @@ const isId = (v) => /^\d+$/.test(String(v));
 
 // A doctor on the DEFAULT schedule (no call days set, or all six days open) is a "daily" doctor: they stay on the Doctor / Chemist Calls page.
 const isDailyDoctor = (md) => !md || typeof md !== 'object' || CALL_DAYS.every(k => !md[k] || md[k].available !== false);
-// Doctors with chosen call days are scheduled on those weekdays (Mon-Sat only; Sunday has no call days)
+// Call days apply to RX and Potential doctors only (the query below filters on that). Doctors with chosen call days are scheduled on those weekdays (Mon-Sat only; Sunday has no call days)
 const scheduledOn = (md, ymd) => { if (isDailyDoctor(md)) return null; const k = weekdayKey(ymd); const day = CALL_DAYS.includes(k) ? md[k] : null; return day && day.available !== false ? day : null; };
 
 // The dates a view covers:  today = just today · two = today and tomorrow · week = today to the coming Sunday · month = today to the end of the month
@@ -49,17 +49,28 @@ router.get('/', async (req, res) => {
   if (req.query.mr_id && !isId(req.query.mr_id)) return res.status(400).json({ error: 'mr_id must be a number' });
   const me = req.user.id, mrId = scope === 'team' && req.query.mr_id ? Number(req.query.mr_id) : null;
   const who = scope === 'mine' ? me : mrId;                       // null = everyone
-  const today = istToday(), dates = datesFor(range, today), last = dates[dates.length - 1], occLast = occasionLastDay(range, today);
+  const today = istToday();
+  // A custom period (from / to, up to 92 days, for planning the coming weeks) replaces the fixed ranges
+  let dates;
+  if (req.query.from || req.query.to) {
+    const f = req.query.from || today, t = req.query.to || addDays(f, 6);
+    if (!validDate(f) || !validDate(t)) return res.status(400).json({ error: 'from and to must be dates like 2026-12-01.' });
+    if (f > t) return res.status(400).json({ error: 'The start date must be on or before the end date.' });
+    const n = Math.round((new Date(t) - new Date(f)) / 86400000) + 1;
+    if (n > 92) return res.status(400).json({ error: 'Choose a period of 92 days or less.' });
+    dates = Array.from({ length: n }, (_, i) => addDays(f, i));
+  } else dates = datesFor(range, today);
+  const first = dates[0] < today ? dates[0] : today, last = dates[dates.length - 1], occLast = occasionLastDay(range, today);
   const owns = (a) => (who ? `AND ${ownerIdOf(a)} = $1 ` : '');   // "owned by that person" (when one person is asked for)
   try {
     const [msg, docs, done, rem, bdocs, team, people, tasks] = await Promise.all([
       pool.query(`SELECT m.message_date::text AS date, m.message, u.full_name AS author FROM daily_messages m LEFT JOIN users u ON u.id = m.created_by
                    WHERE m.message_date <= $1::date ORDER BY m.message_date DESC LIMIT 1`, [today]),
-      pool.query(`SELECT d.id, ${doctorLabel('d')} AS name, d.locality, d.city, d.speciality, d.mr_days, ${ownerIdOf('d')} AS owner_id, ${doctorOwner('d')} AS owner_name FROM doctors d
-                   WHERE d.flagged_invalid IS NOT TRUE ${owns('d')}AND d.mr_days IS NOT NULL ORDER BY d.name`, who ? [who] : []),
+      pool.query(`SELECT d.id, ${doctorLabel('d')} AS name, d.locality, d.city, d.speciality, d.rx_status, d.mr_days, ${ownerIdOf('d')} AS owner_id, ${doctorOwner('d')} AS owner_name FROM doctors d
+                   WHERE d.flagged_invalid IS NOT TRUE ${owns('d')}AND d.rx_status IN ('RX', 'POTENTIAL') AND d.mr_days IS NOT NULL ORDER BY d.name`, who ? [who] : []),
       pool.query(`SELECT DISTINCT v.entity_id, v.user_id, (v.visited_at AT TIME ZONE ${TZ})::date::text AS day FROM visits v
                    WHERE v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
-                     AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1::date AND $2::date${who ? ' AND v.user_id = $3' : ''}`, who ? [today, last, who] : [today, last]),
+                     AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1::date AND $2::date${who ? ' AND v.user_id = $3' : ''}`, who ? [first, last, who] : [first, last]),
       pool.query(`SELECT r.id, r.user_id AS mr_id, ru.full_name AS mr_name, r.entity_type, r.entity_id, r.remind_date::text AS date, to_char(r.remind_time, 'HH24:MI') AS time, r.purpose,
                          CASE WHEN r.entity_type = 'doctor' THEN ${doctorLabel('d')} ELSE ${chemistLabel('c')} END AS name,
                          COALESCE(d.locality, c.locality) AS locality
@@ -79,7 +90,7 @@ router.get('/', async (req, res) => {
     ]);
     // doctors scheduled for each date (the owner's call days), never the daily ones; "done" = the owner logged a call on that doctor that day
     const doneSet = new Set(done.rows.map(r => `${r.entity_id}|${r.user_id}|${r.day}`));
-    const calls = dates.map(date => ({ date, doctors: docs.rows.map(d => { const w = scheduledOn(d.mr_days, date); return w ? { id: d.id, name: d.name, locality: d.locality, city: d.city, speciality: d.speciality, from: w.from || null, to: w.to || null, owner_id: d.owner_id, owner_name: d.owner_name, done: doneSet.has(`${d.id}|${d.owner_id}|${date}`) } : null; }).filter(Boolean) }));
+    const calls = dates.map(date => ({ date, doctors: docs.rows.map(d => { const w = scheduledOn(d.mr_days, date); return w ? { id: d.id, name: d.name, locality: d.locality, city: d.city, speciality: d.speciality, rx_status: d.rx_status, from: w.from || null, to: w.to || null, owner_id: d.owner_id, owner_name: d.owner_name, done: doneSet.has(`${d.id}|${d.owner_id}|${date}`) } : null; }).filter(Boolean) }));
     // reminders: anything still open from before today is "overdue" and stays visible until it is done
     const overdue = rem.rows.filter(r => r.date < today), items = rem.rows.filter(r => r.date >= today && dates.includes(r.date));
     // birthdays and anniversaries
