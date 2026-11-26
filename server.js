@@ -103,6 +103,19 @@ const PORT = process.env.PORT || 4000;
 app.use(errorHandler);
 process.on('unhandledRejection', (e) => console.error(JSON.stringify({ unhandledRejection: e && e.message })));
 
-// The 'met' answer column is needed by the call counts, so make sure it exists before serving (safe to repeat).
-require('./db/pool').query('ALTER TABLE visits ADD COLUMN IF NOT EXISTS meet_status VARCHAR(10)').catch((e) => console.error('meet_status column check failed:', e.message))
+// Small additions this version needs. Each is safe to repeat: the 'met' answer column, the log of doctors converted to RX, and the new target type.
+const STARTUP_SQL = [
+  'ALTER TABLE visits ADD COLUMN IF NOT EXISTS meet_status VARCHAR(10)',
+  `CREATE TABLE IF NOT EXISTS doctor_conversions (
+     id SERIAL PRIMARY KEY, doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE, user_id INTEGER REFERENCES users(id),
+     changed_by INTEGER REFERENCES users(id), from_status VARCHAR(12), converted_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
+  'CREATE INDEX IF NOT EXISTS idx_doctor_conversions_user ON doctor_conversions (user_id, converted_at)',
+  `DO $$ BEGIN
+     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'mr_targets')
+        AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'mr_targets_metric_check' AND pg_get_constraintdef(oid) LIKE '%rx_conversions%') THEN
+       ALTER TABLE mr_targets DROP CONSTRAINT IF EXISTS mr_targets_metric_check;
+       ALTER TABLE mr_targets ADD CONSTRAINT mr_targets_metric_check CHECK (metric IN ('calls','doctor_calls','chemist_calls','unique_doctors','new_doctors','rx_conversions'));
+     END IF; END $$`
+];
+STARTUP_SQL.reduce((p, sql) => p.then(() => require('./db/pool').query(sql)).catch((e) => console.error('startup check failed:', e.message)), Promise.resolve())
   .finally(() => app.listen(PORT, () => console.log(`Zivanta tracker API listening on port ${PORT}`)));

@@ -6,14 +6,14 @@ const { istToday } = require('../utils/dates');
 const router = express.Router();
 router.use(requireAuth);
 const TZ = "'Asia/Kolkata'";
-const METRICS = ['calls', 'doctor_calls', 'chemist_calls', 'unique_doctors', 'new_doctors'];
-const LABELS = { calls: 'Calls', doctor_calls: 'Doctor calls', chemist_calls: 'Chemist calls', unique_doctors: 'Different doctors met', new_doctors: 'New doctors added' };
+const METRICS = ['calls', 'doctor_calls', 'chemist_calls', 'unique_doctors', 'new_doctors', 'rx_conversions'];
+const LABELS = { calls: 'Calls', doctor_calls: 'Doctor calls', chemist_calls: 'Chemist calls', unique_doctors: 'Different doctors met', new_doctors: 'New doctors added', rx_conversions: 'Doctors converted to RX' };
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 // "One call" = one MR calling one doctor / chemist on one day, whatever the number of comments. Gifts and stock counts are not calls.
 async function actuals(month) {
   const first = `${month}-01`;
-  const [calls, newDocs] = await Promise.all([
+  const [calls, newDocs, conv] = await Promise.all([
     pool.query(
       `WITH c AS (SELECT DISTINCT v.user_id, v.entity_type, v.entity_id, (v.visited_at AT TIME ZONE ${TZ})::date AS d FROM visits v
                    WHERE v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
@@ -24,11 +24,16 @@ async function actuals(month) {
          FROM c GROUP BY user_id`, [first]),
     pool.query(
       `SELECT created_by AS user_id, COUNT(*)::int AS new_doctors FROM doctors
-        WHERE created_by IS NOT NULL AND (created_at AT TIME ZONE ${TZ})::date >= $1::date AND (created_at AT TIME ZONE ${TZ})::date < ($1::date + interval '1 month') GROUP BY created_by`, [first])
+        WHERE created_by IS NOT NULL AND (created_at AT TIME ZONE ${TZ})::date >= $1::date AND (created_at AT TIME ZONE ${TZ})::date < ($1::date + interval '1 month') GROUP BY created_by`, [first]),
+    // doctors converted to RX: this month, and ever (a doctor counts once, however many times the status changed)
+    pool.query(
+      `SELECT user_id, COUNT(DISTINCT doctor_id) FILTER (WHERE (converted_at AT TIME ZONE ${TZ})::date >= $1::date AND (converted_at AT TIME ZONE ${TZ})::date < ($1::date + interval '1 month'))::int AS month_n,
+              COUNT(DISTINCT doctor_id)::int AS total_n FROM doctor_conversions WHERE user_id IS NOT NULL GROUP BY user_id`, [first]).catch(e => (e.code === '42P01' ? { rows: [] } : Promise.reject(e)))
   ]);
   const out = {};
   calls.rows.forEach(r => { out[r.user_id] = { calls: r.calls, doctor_calls: r.doctor_calls, chemist_calls: r.chemist_calls, unique_doctors: r.unique_doctors, new_doctors: 0 }; });
   newDocs.rows.forEach(r => { out[r.user_id] = { calls: 0, doctor_calls: 0, chemist_calls: 0, unique_doctors: 0, ...(out[r.user_id] || {}), new_doctors: r.new_doctors }; });
+  conv.rows.forEach(r => { out[r.user_id] = { calls: 0, doctor_calls: 0, chemist_calls: 0, unique_doctors: 0, new_doctors: 0, ...(out[r.user_id] || {}), rx_conversions: r.month_n, rx_conv_total: r.total_n }; });
   return out;
 }
 
@@ -48,7 +53,7 @@ function scoreRows(users, targetRows, actual, month) {
   targetRows.forEach(t => { (tmap[t.user_id] = tmap[t.user_id] || {})[t.metric] = t.target; });
   const pace = pacePct(month, istToday());
   const rows = users.map(u => {
-    const targets = tmap[u.id] || {}, act = actual[u.id] || { calls: 0, doctor_calls: 0, chemist_calls: 0, unique_doctors: 0, new_doctors: 0 };
+    const targets = tmap[u.id] || {}, act = { calls: 0, doctor_calls: 0, chemist_calls: 0, unique_doctors: 0, new_doctors: 0, rx_conversions: 0, rx_conv_total: 0, ...(actual[u.id] || {}) };
     const pct = {}; let sum = 0, n = 0;
     for (const k of METRICS) if (targets[k] > 0) { pct[k] = Math.round(act[k] / targets[k] * 100); sum += Math.min(pct[k], 150); n++; }
     return { user_id: u.id, full_name: u.full_name, targets, actual: act, pct, overall_pct: n ? Math.round(sum / n) : null, pace_pct: pace, on_track: n ? Math.round(sum / n) >= pace : null };

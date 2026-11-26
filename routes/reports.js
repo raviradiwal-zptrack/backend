@@ -54,6 +54,10 @@ function buildFilter(req) {
   if (userId) inner.push(`v.user_id = ${add(Number(userId))}`);
   if (q.entity_type) inner.push(`v.entity_type = ${add(q.entity_type)}`);
   if (q.category) inner.push(`v.category = ${add(q.category)}`);
+  if (q.meet) {
+    if (!['met', 'not_met', 'assistant'].includes(q.meet)) return { error: "meet must be 'met', 'not_met' or 'assistant'." };
+    inner.push(q.meet === 'met' ? `(v.meet_status IS NULL OR v.meet_status = 'met')` : `v.meet_status = ${add(q.meet)}`);   // calls made before v2.26 have no answer and count as met
+  }
 
   const outer = [];
   if (q.area) outer.push(`lower(b.area) = ${add(String(q.area).trim().toLowerCase())}`);
@@ -376,6 +380,7 @@ const coverageHandler = (mine) => async (req, res) => {
   if (q.owner_id && !isId(q.owner_id)) return res.status(400).json({ error: 'owner_id must be a number' });
   if (q.rx_status && !isRxStatus(q.rx_status)) return res.status(400).json({ error: RX_ERROR });
   if (q.core_status && !['CORE', 'NON_CORE'].includes(q.core_status)) return res.status(400).json({ error: 'core_status must be CORE or NON_CORE' });
+  if (q.meet && !['met', 'not_met', 'assistant'].includes(String(q.meet))) return res.status(400).json({ error: 'meet is not valid' });
   const FOCUS = ['never', 'rx_due', 'pot_due', 'no_mobile', 'rx_no_chemist', 'mgr_due'];
   if (q.focus && !FOCUS.includes(String(q.focus))) return res.status(400).json({ error: 'focus is not valid' });
   if (q.not_visited && !['7', '14', '21', '30', 'never'].includes(String(q.not_visited))) return res.status(400).json({ error: 'not_visited must be 7, 14, 21, 30 or never' });
@@ -384,6 +389,7 @@ const coverageHandler = (mine) => async (req, res) => {
     manager: 'mgr_due DESC, last_mgr_at ASC NULLS FIRST, priority DESC, name',   // major doctors the manager has not seen for the longest
     neglected: 'last_visit_at ASC NULLS LAST, name',          // called before, but waiting the longest (never-called ones go last; they have their own box)
     stale: 'last_visit_at ASC NULLS FIRST, name',           // longest without a visit first (never visited on top)
+    days_low: 'last_visit_at DESC NULLS LAST, name',        // fewest days since the last visit first
     least: 'period_visits ASC, last_visit_at ASC NULLS FIRST, name',
     most: 'period_visits DESC, total_visits DESC, name',
     recent: 'last_visit_at DESC NULLS LAST, name',
@@ -412,6 +418,10 @@ const coverageHandler = (mine) => async (req, res) => {
     if (/^[1-5]$/.test(String(q.min_rating || ''))) where.push(`${a}.rating >= ${add(Number(q.min_rating))}`);
     if (q.q) { const t = add(`%${String(q.q).trim()}%`); where.push(doc ? `(${a}.name ILIKE ${t} OR ${a}.hospital_name ILIKE ${t})` : `(${a}.store_name ILIKE ${t} OR ${a}.chemist_name ILIKE ${t})`); }
     if (doc && q.core_status) where.push(`${a}.core_status = ${add(q.core_status)}`);
+    // "Outcome in the period": records that had at least one call with this answer (met / did not meet / met the assistant) in the chosen number of days
+    if (q.meet) where.push(`EXISTS (SELECT 1 FROM visits vo WHERE vo.entity_type = '${kind}' AND vo.entity_id = ${a}.id AND vo.category IN ('visit', 'samples', 'gift')
+        AND ${q.meet === 'met' ? `(vo.meet_status IS NULL OR vo.meet_status = 'met')` : `vo.meet_status = ${add(q.meet)}`}
+        AND (vo.visited_at AT TIME ZONE ${TZ})::date > (now() AT TIME ZONE ${TZ})::date - ${periodP}::int${userP ? ` AND vo.user_id = ${userP}` : ''})`);
     const byMr = userP ? ` AND v.user_id = ${userP}` : '';
     return `SELECT '${kind}' AS entity_type, ${a}.id, ${doc ? doctorLabel('d') : chemistLabel('c')} AS name,
         ${doc ? 'd.speciality' : 'c.chemist_name'} AS detail, ${a}.city, ${a}.locality, ${doc ? doctorOwner('d') : chemistOwner('c')} AS added_by_name,
@@ -559,6 +569,7 @@ router.get('/directory', requireStaff, async (req, res) => {
   if (doc && q.rx_status) w.push(`d.rx_status = ${add(q.rx_status)}`);
   if (doc && q.core_status) w.push(`d.core_status = ${add(q.core_status)}`);
   if (/^[1-5]$/.test(String(q.min_rating || ''))) w.push(`${a}.rating >= ${add(Number(q.min_rating))}`);
+  if (/^\d+$/.test(String(q.owner_id || ''))) w.push(`${ownerIdOf(a)} = ${add(Number(q.owner_id))}`);
   if (q.flagged === '1') w.push(`${a}.flagged_invalid = TRUE`);
   // "Possible duplicates": another record has the same name (capitals, spaces and dots ignored) — shown side by side so one can be flagged or removed
   if (q.duplicates === '1') {

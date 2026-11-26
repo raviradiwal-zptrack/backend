@@ -237,10 +237,16 @@ CREATE TABLE mr_targets (
     id       SERIAL PRIMARY KEY,
     user_id  INTEGER NOT NULL REFERENCES users(id),
     month    DATE NOT NULL,
-    metric   VARCHAR(30) NOT NULL CHECK (metric IN ('calls','doctor_calls','chemist_calls','unique_doctors','new_doctors')),
+    metric   VARCHAR(30) NOT NULL CHECK (metric IN ('calls','doctor_calls','chemist_calls','unique_doctors','new_doctors','rx_conversions')),
     target   INTEGER NOT NULL CHECK (target >= 0),
     UNIQUE (user_id, month, metric)
 );
+
+CREATE TABLE doctor_conversions (
+    id SERIAL PRIMARY KEY, doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE, user_id INTEGER REFERENCES users(id),
+    changed_by INTEGER REFERENCES users(id), from_status VARCHAR(12), converted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_doctor_conversions_user ON doctor_conversions (user_id, converted_at);
 
 CREATE TABLE daily_messages (
     id           SERIAL PRIMARY KEY,

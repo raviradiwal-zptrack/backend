@@ -280,11 +280,18 @@ router.put('/:id', async (req, res) => {
   const values = [...fields.map(f => req.body[f]), ...(owner.value === undefined ? [] : [owner.value])];
 
   try {
+    let before = null;
+    if (fields.includes('rx_status')) { try { before = (await pool.query('SELECT rx_status FROM doctors WHERE id = $1', [req.params.id])).rows[0] || null; } catch (e) { /* the save still goes ahead */ } }
     const { rows } = await pool.query(
       `UPDATE doctors SET ${setClause}, updated_at = now() WHERE id = $${cols.length + 1} RETURNING *`,
       [...values, req.params.id]
     );
     if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+    // a doctor whose status CHANGES to RX is a conversion; it is credited to the doctor's owner at that moment (the MR's "new doctor conversion" target)
+    if (before && rows[0].rx_status === 'RX' && before.rx_status !== 'RX') {
+      try { await pool.query('INSERT INTO doctor_conversions (doctor_id, user_id, changed_by, from_status) VALUES ($1, $2, $3, $4)', [rows[0].id, rows[0].owner_id || rows[0].created_by || null, req.user.id, before.rx_status || null]); }
+      catch (e) { console.error('conversion log failed:', e.message); }
+    }
     if (owner.value !== undefined) await moveOpenReminders('doctor', req.params.id);   // a new owner gets the record's open reminders
     res.json(rows[0]);
   } catch (err) {
