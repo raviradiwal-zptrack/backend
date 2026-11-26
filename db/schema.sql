@@ -537,6 +537,8 @@ CREATE TABLE work_days (
     -- how the MR said they were feeling: 5 great .. 1 unwell (optional), with an optional message
     mood          SMALLINT CHECK (mood BETWEEN 1 AND 5),
     mood_note     VARCHAR(300),
+    -- Field-work declaration at Start Day: {helmet,icard,brochure,samples} each true/false
+    checklist     JSONB,
     UNIQUE (user_id, work_date)
 );
 

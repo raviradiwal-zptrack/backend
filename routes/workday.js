@@ -10,6 +10,19 @@ function readMood(b) {
   const m = Number(b.mood);
   return Number.isInteger(m) && m >= 1 && m <= 5 ? { mood: m } : { error: 'mood must be a number from 1 (unwell) to 5 (great).' };
 }
+const CHECK_ITEMS = { helmet: 'Helmet', icard: 'i-Card', brochure: 'Brochure', samples: 'Samples' };
+// Field-work declaration: every item must be answered yes/no. Returns { value } (JSON to store, or null when not sent) or { error }.
+function readChecklist(b) {
+  const c = b.checklist;
+  if (c === undefined || c === null) return { value: null };
+  if (typeof c !== 'object' || Array.isArray(c)) return { error: 'checklist must be an object of yes/no answers.' };
+  const out = {};
+  for (const k of Object.keys(CHECK_ITEMS)) {
+    if (typeof c[k] !== 'boolean') return { error: `Answer the checklist: ${CHECK_ITEMS[k]} - yes or no.` };
+    out[k] = c[k];
+  }
+  return { value: out };
+}
 const readMoodNote = (b) => (b.mood_note ? String(b.mood_note).trim().slice(0, 300) || null : null);
 
 const router = express.Router();
@@ -53,6 +66,8 @@ router.post('/start', async (req, res) => {
   const moodRead = readMood(req.body);
   if (moodRead.error) return res.status(400).json({ error: moodRead.error });
   const mood_note = readMoodNote(req.body);
+  const ck = readChecklist(req.body);
+  if (ck.error) return res.status(400).json({ error: ck.error });
   // A field day needs the cluster the MR is working in (once the admin has set clusters up). It describes the MR's
   // DAY only: it never touches any doctor's or chemist's location.
   let dayClusters = [];
@@ -90,9 +105,9 @@ router.post('/start', async (req, res) => {
     }
 
     const wd = await client.query(
-      `INSERT INTO work_days (user_id, work_date, status, start_lat, start_lng, started_at, day_type, day_note, mood, mood_note)
-       VALUES ($1, (now() AT TIME ZONE 'Asia/Kolkata')::date, 'open', $2, $3, now(), $4, $5, $6, $7) RETURNING *`,
-      [req.user.id, lat, lng, day_type, day_note, moodRead.mood, mood_note]
+      `INSERT INTO work_days (user_id, work_date, status, start_lat, start_lng, started_at, day_type, day_note, mood, mood_note, checklist)
+       VALUES ($1, (now() AT TIME ZONE 'Asia/Kolkata')::date, 'open', $2, $3, now(), $4, $5, $6, $7, $8) RETURNING *`,
+      [req.user.id, lat, lng, day_type, day_note, moodRead.mood, mood_note, day_type === 'field_work' && ck.value ? JSON.stringify(ck.value) : null]
     );
 
     for (const clusterId of dayClusters) {

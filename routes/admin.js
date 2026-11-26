@@ -139,7 +139,7 @@ router.get('/daily-overview', requireStaff, async (req, res) => {
          FROM visits v WHERE (v.visited_at AT TIME ZONE ${IST})::date = $1${u('v.user_id')} GROUP BY v.user_id`, p),
       pool.query(`SELECT v.user_id, COALESCE(SUM(vs.quantity), 0)::int AS units FROM visit_samples vs JOIN visits v ON v.id = vs.visit_id WHERE (v.visited_at AT TIME ZONE ${IST})::date = $1${u('v.user_id')} GROUP BY v.user_id`, p),
       pool.query(`SELECT l.user_id, COUNT(*)::int AS entries FROM chemist_stock_log l WHERE (l.logged_at AT TIME ZONE ${IST})::date = $1${u('l.user_id')} GROUP BY l.user_id`, p),
-      pool.query(`SELECT user_id, status, started_at, start_lat, start_lng, ended_at, end_lat, end_lng, day_type, day_note, mood, mood_note FROM work_days WHERE work_date = $1${u('user_id')}`, p),
+      pool.query(`SELECT user_id, status, started_at, start_lat, start_lng, ended_at, end_lat, end_lng, day_type, day_note, mood, mood_note, checklist FROM work_days WHERE work_date = $1${u('user_id')}`, p),
       pool.query(`SELECT id, full_name, role FROM users WHERE active = TRUE${user_id ? ' AND id = $1' : ''} ORDER BY full_name`, user_id ? [Number(user_id)] : []),
       pool.query(
         `SELECT COALESCE(NULLIF(x.area, ''), '(no area)') AS area, COUNT(DISTINCT (x.user_id, x.entity_type, x.entity_id))::int AS calls FROM (
@@ -166,7 +166,7 @@ router.get('/daily-overview', requireStaff, async (req, res) => {
         return {
           user_id: usr.id, full_name: usr.full_name, role: usr.role,
           status: !hasActivity ? (mark ? 'off' : 'not_started') : (w?.status === 'closed' ? 'closed' : 'in_progress'),
-          day_type: w?.day_type || null, day_note: w?.day_note || null, mood: w?.mood ?? null, mood_note: w?.mood_note || null, mark: mark ? { day_type: mark.day_type, title: mark.title } : null,
+          day_type: w?.day_type || null, day_note: w?.day_note || null, mood: w?.mood ?? null, mood_note: w?.mood_note || null, checklist: w?.checklist || null, mark: mark ? { day_type: mark.day_type, title: mark.title } : null,
           day_started_at: started, start_lat: w?.start_lat ?? null, start_lng: w?.start_lng ?? null,
           day_ended_at: ended, end_lat: w?.end_lat ?? null, end_lng: w?.end_lng ?? null,
           worked_minutes: started && ended ? Math.round((new Date(ended) - new Date(started)) / 60000) : null,

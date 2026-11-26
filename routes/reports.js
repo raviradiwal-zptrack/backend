@@ -338,7 +338,7 @@ router.get('/day-times', requireStaff, async (req, res) => {
   try {
     const [rows, sum] = await Promise.all([
       pool.query(
-        `SELECT wd.work_date::text AS work_date, wd.user_id, u.full_name AS mr_name, wd.day_type, wd.day_note, wd.mood, wd.mood_note, wd.status,
+        `SELECT wd.work_date::text AS work_date, wd.user_id, u.full_name AS mr_name, wd.day_type, wd.day_note, wd.mood, wd.mood_note, wd.checklist, wd.status,
            wd.started_at, wd.start_lat, wd.start_lng, wd.ended_at, wd.end_lat, wd.end_lng,
            CASE WHEN wd.ended_at IS NOT NULL THEN ROUND(EXTRACT(EPOCH FROM (wd.ended_at - wd.started_at)) / 60)::int END AS worked_minutes,
            (SELECT string_agg(c.name, ', ' ORDER BY c.name) FROM work_day_clusters wdc JOIN clusters c ON c.id = wdc.cluster_id WHERE wdc.work_day_id = wd.id) AS areas,

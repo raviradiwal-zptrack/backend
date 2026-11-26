@@ -105,6 +105,7 @@ process.on('unhandledRejection', (e) => console.error(JSON.stringify({ unhandled
 
 // Small additions this version needs. Each is safe to repeat: the 'met' answer column, the log of doctors converted to RX, and the new target type.
 const STARTUP_SQL = [
+  'ALTER TABLE work_days ADD COLUMN IF NOT EXISTS checklist JSONB',
   'ALTER TABLE visits ADD COLUMN IF NOT EXISTS meet_status VARCHAR(10)',
   `CREATE TABLE IF NOT EXISTS doctor_conversions (
      id SERIAL PRIMARY KEY, doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE, user_id INTEGER REFERENCES users(id),
