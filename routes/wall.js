@@ -108,7 +108,15 @@ router.get('/', async (req, res) => {
       if (scope === 'team' && (!mrId || u.id === mrId)) occasions.push({ kind: 'birthday', who: 'team', id: u.id, name: u.full_name, days_until: n, date: addDays(today, n) });   // teammates' birthdays belong to the TEAM view
     });
     occasions.sort((a, b) => a.days_until - b.days_until || a.who.localeCompare(b.who) || String(a.name).localeCompare(String(b.name)));
-    res.json({ range, today, dates, scope, mr_id: mrId, message: msg.rows[0] || null, calls, reminders: { overdue, items }, tasks: tasks.rows, occasions, self_birthday_today, team: people.rows });
+    let planned = [];
+    try { const pr = await pool.query(`SELECT cp.id, cp.user_id AS mr_id, u.full_name AS mr_name, cp.entity_type, cp.entity_id, cp.plan_date::text AS date,
+                    CASE WHEN cp.entity_type = 'doctor' THEN ${doctorLabel('d')} ELSE ${chemistLabel('c')} END AS name, COALESCE(d.locality, c.locality) AS locality, hf.full_name AS handed_from_name, ab.full_name AS assigned_by_name,
+                    EXISTS (SELECT 1 FROM visits v WHERE v.user_id = cp.user_id AND v.entity_type = cp.entity_type AND v.entity_id = cp.entity_id AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${TZ})::date = cp.plan_date) AS done
+               FROM call_plan cp JOIN users u ON u.id = cp.user_id LEFT JOIN users hf ON hf.id = cp.handed_from LEFT JOIN users ab ON ab.id = cp.assigned_by
+               LEFT JOIN doctors d ON cp.entity_type = 'doctor' AND d.id = cp.entity_id LEFT JOIN chemists c ON cp.entity_type = 'chemist' AND c.id = cp.entity_id
+              WHERE cp.plan_date = ANY($1::date[]) ${who ? 'AND cp.user_id = $2' : ''} AND (d.id IS NOT NULL OR c.id IS NOT NULL) ORDER BY cp.plan_date, done, u.full_name, name`, who ? [dates, who] : [dates]); planned = pr.rows; }
+    catch (e) { if (e.code !== '42703' && e.code !== '42P01') throw e; }
+    res.json({ range, today, dates, scope, mr_id: mrId, message: msg.rows[0] || null, calls, planned, reminders: { overdue, items }, tasks: tasks.rows, occasions, self_birthday_today, team: people.rows });
   } catch (err) {
     if (err.code === '42P01' || err.code === '42703') return res.status(503).json({ error: 'The database needs the v2.16 upgrade first (see the update guide).' });
     console.error(err);

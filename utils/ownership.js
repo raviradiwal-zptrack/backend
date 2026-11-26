@@ -53,4 +53,30 @@ function changeOwnerHandler(type) {
     }
   };
 }
-module.exports = { readOwner, moveOpenReminders, changeOwnerHandler };
+// "Assign many": POST /api/doctors/bulk-owner  { items: [{ entity_type, entity_id }], owner_id }  (Admin / Super User). Used by the map's Assign bar.
+async function bulkOwnerHandler(req, res) {
+  if (!['admin', 'super'].includes(req.user.role)) return res.status(403).json({ error: 'Only an Admin or Super User can assign many at once.' });
+  const b = req.body || {}, items = Array.isArray(b.items) ? b.items : [];
+  if (!/^\d+$/.test(String(b.owner_id ?? ''))) return res.status(400).json({ error: 'Choose the MR from the list.' });
+  if (!items.length) return res.status(400).json({ error: 'Nothing to assign.' });
+  if (items.length > 500) return res.status(400).json({ error: 'Too many at once (500 at most). Draw a smaller area.' });
+  const ids = { doctor: [], chemist: [] };
+  for (const it of items) { if (!['doctor', 'chemist'].includes(it.entity_type) || !/^\d+$/.test(String(it.entity_id))) return res.status(400).json({ error: 'Each item needs entity_type and entity_id.' }); ids[it.entity_type].push(Number(it.entity_id)); }
+  try {
+    const u = await pool.query('SELECT id, full_name FROM users WHERE id = $1 AND active = TRUE', [Number(b.owner_id)]);
+    if (!u.rows[0]) return res.status(400).json({ error: 'Choose an active team member as the owner.' });
+    let changed = 0;
+    for (const type of ['doctor', 'chemist']) {
+      if (!ids[type].length) continue;
+      const tbl = type === 'doctor' ? 'doctors' : 'chemists';
+      const r = await pool.query(`UPDATE ${tbl} SET owner_id = $1 WHERE id = ANY($2::int[]) AND COALESCE(owner_id, created_by) IS DISTINCT FROM $1 RETURNING id`, [Number(b.owner_id), ids[type]]);
+      for (const row of r.rows) await moveOpenReminders(type, row.id);
+      changed += r.rows.length;
+    }
+    res.json({ changed, unchanged: items.length - changed, owner_id: u.rows[0].id, owner_name: u.rows[0].full_name });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not assign them' });
+  }
+}
+module.exports = { readOwner, moveOpenReminders, changeOwnerHandler, bulkOwnerHandler };

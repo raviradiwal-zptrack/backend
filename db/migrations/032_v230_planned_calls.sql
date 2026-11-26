@@ -1,0 +1,2 @@
+ALTER TABLE call_plan ADD COLUMN IF NOT EXISTS assigned_by INTEGER REFERENCES users(id);
+ALTER TABLE call_plan ADD COLUMN IF NOT EXISTS handed_from INTEGER REFERENCES users(id);

@@ -230,6 +230,8 @@ CREATE TABLE call_plan (
     entity_type VARCHAR(10) NOT NULL CHECK (entity_type IN ('doctor','chemist')),
     entity_id   INTEGER NOT NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    assigned_by INTEGER REFERENCES users(id),
+    handed_from INTEGER REFERENCES users(id),
     UNIQUE (user_id, plan_date, entity_type, entity_id)
 );
 CREATE INDEX idx_call_plan_day ON call_plan (plan_date, user_id);

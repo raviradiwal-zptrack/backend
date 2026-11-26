@@ -3,7 +3,7 @@ const pool = require('../db/pool');
 const { normalizeIndianMobile, requireIndianMobile } = require('../utils/phone');
 const { normalizeDoctorName } = require('../utils/names');
 const { doctorLabel, chemistLabel, doctorOwner } = require('../utils/labels');
-const { readOwner, moveOpenReminders, changeOwnerHandler } = require('../utils/ownership');
+const { readOwner, moveOpenReminders, changeOwnerHandler, bulkOwnerHandler } = require('../utils/ownership');
 const { checkLocality } = require('../utils/localities');
 const { visitStatsSql } = require('../utils/visitStats');
 const { lastCallSql } = require('../utils/lastCall');
@@ -438,6 +438,7 @@ router.post('/:id/unflag', requireAdmin, async (req, res) => {
 
 // POST /api/doctors/:id/owner  { owner_id } — any signed-in team member (see utils/ownership.js)
 router.post('/:id/owner', changeOwnerHandler('doctor'));
+router.post('/bulk-owner', bulkOwnerHandler);       // many doctors / chemists to one MR (the map's Assign bar)
 
 // ===== Commission payments (the same implementation as /api/commission: utils/commissionStore.js) =====
 const commissionStore = require('../utils/commissionStore');
