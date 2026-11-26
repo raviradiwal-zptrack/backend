@@ -35,7 +35,7 @@ router.get('/due', async (req, res) => {
                 ${target} AS target_days, ${dist} AS distance_m,
                 EXISTS (SELECT 1 FROM call_plan cp WHERE cp.user_id = ${me} AND cp.plan_date = ${today}::date AND cp.entity_type = '${type}' AND cp.entity_id = ${a}.id) AS in_plan
            FROM ${isDoc ? 'doctors d' : 'chemists c'}
-           LEFT JOIN LATERAL (SELECT MAX(v.visited_at) AS last_at FROM visits v WHERE v.entity_type = '${type}' AND v.entity_id = ${a}.id AND v.category IN ('visit', 'samples', 'gift')) lv ON TRUE
+           LEFT JOIN LATERAL (SELECT MAX(v.visited_at) AS last_at FROM visits v WHERE v.entity_type = '${type}' AND v.entity_id = ${a}.id AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')) lv ON TRUE
           WHERE ${a}.flagged_invalid IS NOT TRUE ${search}
             AND (lv.last_at IS NULL OR lv.last_at < now() - make_interval(days => ${target}))
        ) t ORDER BY ${order} LIMIT ${limit}`, p);
@@ -62,7 +62,7 @@ router.get('/', async (req, res) => {
               CASE WHEN cp.entity_type = 'doctor' THEN ${doctorLabel('d')} ELSE ${chemistLabel('c')} END AS name,
               COALESCE(d.locality, c.locality) AS locality,
               EXISTS (SELECT 1 FROM visits v WHERE v.user_id = cp.user_id AND v.entity_type = cp.entity_type AND v.entity_id = cp.entity_id
-                        AND v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date = cp.plan_date) AS done
+                        AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${TZ})::date = cp.plan_date) AS done
          FROM call_plan cp
          LEFT JOIN doctors d ON cp.entity_type = 'doctor' AND d.id = cp.entity_id
          LEFT JOIN chemists c ON cp.entity_type = 'chemist' AND c.id = cp.entity_id
@@ -123,12 +123,12 @@ router.get('/report', requireStaff, async (req, res) => {
       `WITH plan AS (
          SELECT cp.user_id, cp.plan_date AS day, COUNT(*)::int AS planned,
                 COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM visits v WHERE v.user_id = cp.user_id AND v.entity_type = cp.entity_type AND v.entity_id = cp.entity_id
-                                   AND v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date = cp.plan_date))::int AS done
+                                   AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${TZ})::date = cp.plan_date))::int AS done
            FROM call_plan cp WHERE cp.plan_date BETWEEN $1::date AND $2::date ${who} GROUP BY cp.user_id, cp.plan_date),
        calls AS (
          SELECT user_id, d AS day, COUNT(*)::int AS calls FROM (
            SELECT DISTINCT v.user_id, v.entity_type, v.entity_id, (v.visited_at AT TIME ZONE ${TZ})::date AS d FROM visits v
-            WHERE v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1::date AND $2::date ${who2}) x GROUP BY user_id, d)
+            WHERE v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1::date AND $2::date ${who2}) x GROUP BY user_id, d)
        SELECT p.user_id, u.full_name AS mr_name, p.day::text AS day, p.planned, p.done, COALESCE(c.calls, 0) AS calls, GREATEST(COALESCE(c.calls, 0) - p.done, 0) AS unplanned
          FROM plan p JOIN users u ON u.id = p.user_id LEFT JOIN calls c ON c.user_id = p.user_id AND c.day = p.day
         ORDER BY p.day DESC, u.full_name`, p);

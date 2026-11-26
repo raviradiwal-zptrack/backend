@@ -32,12 +32,12 @@ router.get('/', async (req, res) => {
                    WHERE d.flagged_invalid IS NOT TRUE AND (d.birthday_date IS NOT NULL OR d.anniversary_date IS NOT NULL) ${scope}`, staff ? [] : [req.user.id]),
       pool.query(
         `SELECT
-           (SELECT COUNT(*)::int FROM doctors d LEFT JOIN LATERAL (SELECT MAX(v.visited_at) AS last_at FROM visits v WHERE v.entity_type = 'doctor' AND v.entity_id = d.id AND v.category IN ('visit', 'samples', 'gift')) lv ON TRUE
+           (SELECT COUNT(*)::int FROM doctors d LEFT JOIN LATERAL (SELECT MAX(v.visited_at) AS last_at FROM visits v WHERE v.entity_type = 'doctor' AND v.entity_id = d.id AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')) lv ON TRUE
              WHERE d.flagged_invalid IS NOT TRUE AND (lv.last_at IS NULL OR lv.last_at < now() - make_interval(days => CASE WHEN d.core_status = 'CORE' THEN $1::int ELSE $2::int END))) AS doctors,
-           (SELECT COUNT(*)::int FROM chemists c LEFT JOIN LATERAL (SELECT MAX(v.visited_at) AS last_at FROM visits v WHERE v.entity_type = 'chemist' AND v.entity_id = c.id AND v.category IN ('visit', 'samples', 'gift')) lv ON TRUE
+           (SELECT COUNT(*)::int FROM chemists c LEFT JOIN LATERAL (SELECT MAX(v.visited_at) AS last_at FROM visits v WHERE v.entity_type = 'chemist' AND v.entity_id = c.id AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')) lv ON TRUE
              WHERE c.flagged_invalid IS NOT TRUE AND (lv.last_at IS NULL OR lv.last_at < now() - make_interval(days => $3::int))) AS chemists`, [f.doctor_core, f.doctor_non_core, f.chemist]),
       pool.query(`SELECT COUNT(*)::int AS planned,
-                         COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM visits v WHERE v.user_id = cp.user_id AND v.entity_type = cp.entity_type AND v.entity_id = cp.entity_id AND v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date = cp.plan_date))::int AS done
+                         COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM visits v WHERE v.user_id = cp.user_id AND v.entity_type = cp.entity_type AND v.entity_id = cp.entity_id AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${TZ})::date = cp.plan_date))::int AS done
                     FROM call_plan cp WHERE cp.user_id = $1 AND cp.plan_date = $2::date`, [req.user.id, today])
     ]);
     const events = [];

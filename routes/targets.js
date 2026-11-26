@@ -16,7 +16,7 @@ async function actuals(month) {
   const [calls, newDocs] = await Promise.all([
     pool.query(
       `WITH c AS (SELECT DISTINCT v.user_id, v.entity_type, v.entity_id, (v.visited_at AT TIME ZONE ${TZ})::date AS d FROM visits v
-                   WHERE v.category IN ('visit', 'samples', 'gift')
+                   WHERE v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
                      AND (v.visited_at AT TIME ZONE ${TZ})::date >= $1::date AND (v.visited_at AT TIME ZONE ${TZ})::date < ($1::date + interval '1 month'))
        SELECT user_id, COUNT(*)::int AS calls, COUNT(*) FILTER (WHERE entity_type = 'doctor')::int AS doctor_calls,
               COUNT(*) FILTER (WHERE entity_type = 'chemist')::int AS chemist_calls,

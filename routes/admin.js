@@ -130,10 +130,11 @@ router.get('/daily-overview', requireStaff, async (req, res) => {
       pool.query(
         `SELECT v.user_id, COUNT(*)::int AS entries,
            -- several comments on the same doctor / chemist in a day are ONE call
-           COUNT(DISTINCT (v.entity_type, v.entity_id)) FILTER (WHERE v.category <> 'gift')::int AS calls,
-           COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'doctor' AND v.category <> 'gift')::int AS doctor_calls, COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'chemist' AND v.category <> 'gift')::int AS chemist_calls,
-           COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'doctor' AND v.category <> 'gift')::int AS doctors, COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'chemist' AND v.category <> 'gift')::int AS chemists,
-           COUNT(*) FILTER (WHERE v.is_first_visit AND v.category <> 'gift')::int AS first_visits, COUNT(DISTINCT (v.entity_type, v.entity_id)) FILTER (WHERE v.category = 'samples')::int AS sample_calls,
+           COUNT(DISTINCT (v.entity_type, v.entity_id)) FILTER (WHERE v.category <> 'gift' AND (v.meet_status IS NULL OR v.meet_status = 'met'))::int AS calls,
+           COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'doctor' AND v.category <> 'gift' AND (v.meet_status IS NULL OR v.meet_status = 'met'))::int AS doctor_calls, COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'chemist' AND v.category <> 'gift' AND (v.meet_status IS NULL OR v.meet_status = 'met'))::int AS chemist_calls,
+           COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'doctor' AND v.category <> 'gift' AND (v.meet_status IS NULL OR v.meet_status = 'met'))::int AS doctors, COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'chemist' AND v.category <> 'gift' AND (v.meet_status IS NULL OR v.meet_status = 'met'))::int AS chemists,
+           COUNT(*) FILTER (WHERE v.is_first_visit AND v.category <> 'gift' AND (v.meet_status IS NULL OR v.meet_status = 'met'))::int AS first_visits, COUNT(DISTINCT (v.entity_type, v.entity_id)) FILTER (WHERE v.category = 'samples')::int AS sample_calls,
+           COUNT(DISTINCT (v.entity_id)) FILTER (WHERE v.entity_type = 'doctor' AND v.meet_status = 'not_met')::int AS doctors_not_met, COUNT(DISTINCT (v.entity_id)) FILTER (WHERE v.entity_type = 'doctor' AND v.meet_status = 'assistant')::int AS doctors_assistant,
            COUNT(*) FILTER (WHERE v.category = 'gift')::int AS gifts, MIN(v.visited_at) FILTER (WHERE v.category <> 'gift') AS first_call_at, MAX(v.visited_at) FILTER (WHERE v.category <> 'gift') AS last_call_at
          FROM visits v WHERE (v.visited_at AT TIME ZONE ${IST})::date = $1${u('v.user_id')} GROUP BY v.user_id`, p),
       pool.query(`SELECT v.user_id, COALESCE(SUM(vs.quantity), 0)::int AS units FROM visit_samples vs JOIN visits v ON v.id = vs.visit_id WHERE (v.visited_at AT TIME ZONE ${IST})::date = $1${u('v.user_id')} GROUP BY v.user_id`, p),
@@ -144,7 +145,7 @@ router.get('/daily-overview', requireStaff, async (req, res) => {
         `SELECT COALESCE(NULLIF(x.area, ''), '(no area)') AS area, COUNT(DISTINCT (x.user_id, x.entity_type, x.entity_id))::int AS calls FROM (
            SELECT v.user_id, v.entity_type, v.entity_id, CASE WHEN v.entity_type = 'doctor' THEN d.locality ELSE c.locality END AS area
            FROM visits v LEFT JOIN doctors d ON v.entity_type = 'doctor' AND d.id = v.entity_id LEFT JOIN chemists c ON v.entity_type = 'chemist' AND c.id = v.entity_id
-           WHERE v.category <> 'gift' AND (v.visited_at AT TIME ZONE ${IST})::date = $1${u('v.user_id')}) x GROUP BY 1 ORDER BY calls DESC LIMIT 10`, p),
+           WHERE v.category <> 'gift' AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${IST})::date = $1${u('v.user_id')}) x GROUP BY 1 ORDER BY calls DESC LIMIT 10`, p),
       pool.query(`SELECT 'doctor' AS entity_type, d.id, ${doctorLabel('d')} AS name, d.locality AS area, u.full_name AS added_by, d.created_at FROM doctors d LEFT JOIN users u ON u.id = d.created_by WHERE (d.created_at AT TIME ZONE ${IST})::date = $1${u('d.created_by')} ORDER BY d.created_at DESC`, p),
       pool.query(`SELECT 'chemist' AS entity_type, c.id, ${chemistLabel('c')} AS name, c.locality AS area, u.full_name AS added_by, c.created_at FROM chemists c LEFT JOIN users u ON u.id = c.created_by WHERE (c.created_at AT TIME ZONE ${IST})::date = $1${u('c.created_by')} ORDER BY c.created_at DESC`, p),
       isAdmin ? pool.query('SELECT COALESCE(SUM(amount), 0)::float AS amount, COUNT(*)::int AS payments FROM doctor_commission_payments WHERE payment_date = $1', [date]) : Promise.resolve(null),
@@ -170,7 +171,7 @@ router.get('/daily-overview', requireStaff, async (req, res) => {
           day_ended_at: ended, end_lat: w?.end_lat ?? null, end_lng: w?.end_lng ?? null,
           worked_minutes: started && ended ? Math.round((new Date(ended) - new Date(started)) / 60000) : null,
           calls: c.calls || 0, doctor_calls: c.doctor_calls || 0, chemist_calls: c.chemist_calls || 0, doctors: c.doctors || 0, chemists: c.chemists || 0,
-          first_visits: c.first_visits || 0, sample_calls: c.sample_calls || 0, sample_units: S[usr.id]?.units || 0, gifts: c.gifts || 0,
+          first_visits: c.first_visits || 0, doctors_not_met: c.doctors_not_met || 0, doctors_assistant: c.doctors_assistant || 0, sample_calls: c.sample_calls || 0, sample_units: S[usr.id]?.units || 0, gifts: c.gifts || 0,
           stock_entries: K[usr.id]?.entries || 0, first_call_at: c.first_call_at || null, last_call_at: c.last_call_at || null
         };
       })
@@ -181,7 +182,7 @@ router.get('/daily-overview', requireStaff, async (req, res) => {
     const mrOnly = mrs.filter(m => m.role === 'mr');
     const summary = {
       total_calls: sum('calls'), doctor_calls: sum('doctor_calls'), chemist_calls: sum('chemist_calls'),
-      unique_doctors: sum('doctors'), unique_chemists: sum('chemists'), first_visits: sum('first_visits'),
+      unique_doctors: sum('doctors'), doctors_not_met: sum('doctors_not_met'), doctors_assistant: sum('doctors_assistant'), unique_chemists: sum('chemists'), first_visits: sum('first_visits'),
       sample_calls: sum('sample_calls'), sample_units: sum('sample_units'), gift_calls: sum('gifts'), stock_entries: sum('stock_entries'),
       new_doctors: newDocs.rows.length, new_chemists: newChems.rows.length,
       mrs_total: mrOnly.length, mrs_started: mrOnly.filter(m => !['not_started', 'off'].includes(m.status)).length, mrs_off: mrOnly.filter(m => m.status === 'off').length

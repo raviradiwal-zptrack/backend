@@ -58,7 +58,7 @@ router.get('/', async (req, res) => {
       pool.query(`SELECT d.id, ${doctorLabel('d')} AS name, d.locality, d.city, d.speciality, d.mr_days, ${ownerIdOf('d')} AS owner_id, ${doctorOwner('d')} AS owner_name FROM doctors d
                    WHERE d.flagged_invalid IS NOT TRUE ${owns('d')}AND d.mr_days IS NOT NULL ORDER BY d.name`, who ? [who] : []),
       pool.query(`SELECT DISTINCT v.entity_id, v.user_id, (v.visited_at AT TIME ZONE ${TZ})::date::text AS day FROM visits v
-                   WHERE v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift')
+                   WHERE v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
                      AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1::date AND $2::date${who ? ' AND v.user_id = $3' : ''}`, who ? [today, last, who] : [today, last]),
       pool.query(`SELECT r.id, r.user_id AS mr_id, ru.full_name AS mr_name, r.entity_type, r.entity_id, r.remind_date::text AS date, to_char(r.remind_time, 'HH24:MI') AS time, r.purpose,
                          CASE WHEN r.entity_type = 'doctor' THEN ${doctorLabel('d')} ELSE ${chemistLabel('c')} END AS name,
@@ -230,10 +230,10 @@ router.post('/tasks/bulk', requireAdmin, async (req, res) => {
     res.status(201).json({ created: rows.length, mr_name: u.rows[0].full_name, tasks: rows });
   } catch (err) { if (err.code === '42P01') return res.status(503).json({ error: 'The database needs the v2.19 upgrade first (see the update guide).' }); console.error(err); res.status(500).json({ error: 'Save failed' }); }
 });
-// GET /api/wall/tasks/recent  (Admin): the latest tasks given out, for the portal
+// GET /api/wall/tasks/recent  (Admin): every OPEN task (oldest first, so nothing is forgotten), then the latest finished ones
 router.get('/tasks/recent', requireAdmin, async (req, res) => {
   try {
-    const { rows } = await pool.query(`SELECT t.id, t.title, t.status, t.completed_at, t.created_at, t.user_id, u.full_name AS mr_name FROM wall_tasks t JOIN users u ON u.id = t.user_id ORDER BY t.created_at DESC, t.id DESC LIMIT 30`);
+    const { rows } = await pool.query(`SELECT t.id, t.title, t.status, t.completed_at, t.created_at, t.user_id, u.full_name AS mr_name FROM wall_tasks t JOIN users u ON u.id = t.user_id ORDER BY (t.status = 'done'), CASE WHEN t.status = 'open' THEN t.created_at END ASC, t.created_at DESC, t.id DESC LIMIT 80`);
     res.json(rows);
   } catch (err) { if (err.code === '42P01') return res.json([]); console.error(err); res.status(500).json({ error: 'Fetch failed' }); }
 });

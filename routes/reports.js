@@ -72,7 +72,7 @@ function buildFilter(req) {
 
   const cte = `WITH base AS (
       SELECT v.id, v.entity_type, v.entity_id, v.user_id, v.comment_text, v.photo_url, v.category, v.lat, v.lng,
-             v.is_first_visit, v.doctor_rx_status_at_time, v.visited_at, v.photo_source, v.photo_uploaded_at, v.distance_m, v.location_status, u.full_name AS mr_name,
+             v.is_first_visit, v.doctor_rx_status_at_time, v.visited_at, v.photo_source, v.photo_uploaded_at, v.distance_m, v.location_status, v.meet_status, u.full_name AS mr_name,
              CASE WHEN v.entity_type = 'doctor' THEN ${doctorLabel('d')} ELSE ${chemistLabel('c')} END AS entity_name,
              CASE WHEN v.entity_type = 'doctor' THEN ${doctorOwner('d')} ELSE ${chemistOwner('c')} END AS entity_added_by,
              CASE WHEN v.entity_type = 'doctor' THEN d.locality ELSE c.locality END AS area,
@@ -101,7 +101,7 @@ router.get('/call-stats', requireStaff, async (req, res) => {
     const q = await pool.query(
       `${f.cte},
        calls AS (SELECT user_id, mr_name, (visited_at AT TIME ZONE ${TZ})::date AS d, entity_type, entity_id, MIN(visited_at) AS first_at, MAX(visited_at) AS last_at
-                   FROM filtered WHERE category <> 'gift' GROUP BY 1, 2, 3, 4, 5),
+                   FROM filtered WHERE category <> 'gift' AND (meet_status IS NULL OR meet_status = 'met') GROUP BY 1, 2, 3, 4, 5),
        days AS (SELECT user_id, mr_name, d, COUNT(*)::int AS calls, MIN(first_at) AS first_at, MAX(last_at) AS last_at FROM calls GROUP BY 1, 2, 3)
        SELECT 'day' AS kind, d::text AS k, NULL::int AS user_id, NULL::text AS mr_name, SUM(calls)::int AS calls, COUNT(*)::int AS days_worked,
               NULL::float AS avg_first_min, NULL::float AS avg_last_min, NULL::float AS avg_span_min
@@ -155,12 +155,19 @@ router.get('/visits', async (req, res) => {
         `${f.cte}
          -- a call = one MR, one doctor / chemist, one day. Several comments on the same one count once;
          -- gift drop-offs are not calls.
-         SELECT COUNT(DISTINCT (user_id, entity_type, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE category <> 'gift')::int AS total,
-           COUNT(DISTINCT (user_id, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE entity_type = 'doctor' AND category <> 'gift')::int AS doctor_visits,
-           COUNT(DISTINCT (user_id, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE entity_type = 'chemist' AND category <> 'gift')::int AS chemist_visits,
-           COUNT(DISTINCT entity_id) FILTER (WHERE entity_type = 'doctor' AND category <> 'gift')::int AS unique_doctors,
-           COUNT(DISTINCT entity_id) FILTER (WHERE entity_type = 'chemist' AND category <> 'gift')::int AS unique_chemists,
-           COUNT(*) FILTER (WHERE is_first_visit AND category <> 'gift')::int AS first_visits,
+         -- only a MET call counts as a call; 'did not meet' and 'met the assistant' are kept and shown separately
+         SELECT COUNT(DISTINCT (user_id, entity_type, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE category <> 'gift' AND (meet_status IS NULL OR meet_status = 'met'))::int AS total,
+           COUNT(DISTINCT (user_id, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE entity_type = 'doctor' AND category <> 'gift' AND (meet_status IS NULL OR meet_status = 'met'))::int AS doctor_visits,
+           COUNT(DISTINCT (user_id, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE entity_type = 'chemist' AND category <> 'gift' AND (meet_status IS NULL OR meet_status = 'met'))::int AS chemist_visits,
+           COUNT(DISTINCT entity_id) FILTER (WHERE entity_type = 'doctor' AND category <> 'gift' AND (meet_status IS NULL OR meet_status = 'met'))::int AS unique_doctors,
+           COUNT(DISTINCT entity_id) FILTER (WHERE entity_type = 'chemist' AND category <> 'gift' AND (meet_status IS NULL OR meet_status = 'met'))::int AS unique_chemists,
+           COUNT(DISTINCT (user_id, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE entity_type = 'doctor' AND category = 'visit' AND meet_status = 'not_met')::int AS doctor_not_met_calls,
+           COUNT(DISTINCT (user_id, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE entity_type = 'doctor' AND category = 'visit' AND meet_status = 'assistant')::int AS doctor_assistant_calls,
+           COUNT(DISTINCT entity_id) FILTER (WHERE entity_type = 'doctor' AND category = 'visit' AND meet_status = 'not_met')::int AS unique_doctors_not_met,
+           COUNT(DISTINCT entity_id) FILTER (WHERE entity_type = 'doctor' AND category = 'visit' AND meet_status = 'assistant')::int AS unique_doctors_assistant,
+           COUNT(DISTINCT (user_id, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE entity_type = 'chemist' AND category = 'visit' AND meet_status = 'not_met')::int AS chemist_not_met_calls,
+           COUNT(DISTINCT (user_id, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE entity_type = 'chemist' AND category = 'visit' AND meet_status = 'assistant')::int AS chemist_assistant_calls,
+           COUNT(*) FILTER (WHERE is_first_visit AND category <> 'gift' AND (meet_status IS NULL OR meet_status = 'met'))::int AS first_visits,
            COUNT(DISTINCT (user_id, entity_type, entity_id, (visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE category = 'samples')::int AS sample_visits,
            COUNT(*) FILTER (WHERE category = 'gift')::int AS gift_visits,
            COUNT(*)::int AS comments
@@ -331,9 +338,9 @@ router.get('/day-times', requireStaff, async (req, res) => {
            wd.started_at, wd.start_lat, wd.start_lng, wd.ended_at, wd.end_lat, wd.end_lng,
            CASE WHEN wd.ended_at IS NOT NULL THEN ROUND(EXTRACT(EPOCH FROM (wd.ended_at - wd.started_at)) / 60)::int END AS worked_minutes,
            (SELECT string_agg(c.name, ', ' ORDER BY c.name) FROM work_day_clusters wdc JOIN clusters c ON c.id = wdc.cluster_id WHERE wdc.work_day_id = wd.id) AS areas,
-           (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift')
+           (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
               AND (v.visited_at AT TIME ZONE ${TZ})::date = wd.work_date)::int AS doctor_calls,
-           (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'chemist' AND v.category IN ('visit', 'samples', 'gift')
+           (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'chemist' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
               AND (v.visited_at AT TIME ZONE ${TZ})::date = wd.work_date)::int AS chemist_calls
          FROM work_days wd JOIN users u ON u.id = wd.user_id
          WHERE ${w} ORDER BY wd.work_date DESC, u.full_name LIMIT ${limit}`, p),
@@ -414,12 +421,14 @@ const coverageHandler = (mine) => async (req, res) => {
         ${doc ? 'd.rx_status' : 'NULL::text'} AS rx_status, ${doc ? 'd.core_status' : 'NULL::text'} AS core_status, ${a}.rating,
         COALESCE(s.total_visits, 0) AS total_visits, COALESCE(s.period_visits, 0) AS period_visits, s.last_visit_at,
         s.last_mgr_at, COALESCE(s.mgr_period, 0) AS mgr_period, COALESCE(s.mgr_total, 0) AS mgr_total,
+        (SELECT COUNT(DISTINCT (vn.user_id, (vn.visited_at AT TIME ZONE ${TZ})::date))::int FROM visits vn WHERE vn.entity_type = '${kind}' AND vn.entity_id = ${a}.id AND vn.category = 'visit' AND vn.meet_status = 'not_met'${userP ? ` AND vn.user_id = ${userP}` : ''}) AS not_met_total, (SELECT COUNT(DISTINCT (vn.user_id, (vn.visited_at AT TIME ZONE ${TZ})::date))::int FROM visits vn WHERE vn.entity_type = '${kind}' AND vn.entity_id = ${a}.id AND vn.category = 'visit' AND vn.meet_status = 'not_met'${userP ? ` AND vn.user_id = ${userP}` : ''} AND (vn.visited_at AT TIME ZONE ${TZ})::date > (now() AT TIME ZONE ${TZ})::date - ${periodP}::int) AS not_met_period,
+        (SELECT COUNT(DISTINCT (vn.user_id, (vn.visited_at AT TIME ZONE ${TZ})::date))::int FROM visits vn WHERE vn.entity_type = '${kind}' AND vn.entity_id = ${a}.id AND vn.category = 'visit' AND vn.meet_status = 'assistant'${userP ? ` AND vn.user_id = ${userP}` : ''}) AS assistant_total, (SELECT COUNT(DISTINCT (vn.user_id, (vn.visited_at AT TIME ZONE ${TZ})::date))::int FROM visits vn WHERE vn.entity_type = '${kind}' AND vn.entity_id = ${a}.id AND vn.category = 'visit' AND vn.meet_status = 'assistant'${userP ? ` AND vn.user_id = ${userP}` : ''} AND (vn.visited_at AT TIME ZONE ${TZ})::date > (now() AT TIME ZONE ${TZ})::date - ${periodP}::int) AS assistant_period,
         ${mgrOn ? `(SELECT COALESCE(json_agg(x ORDER BY x.at DESC), '[]'::json) FROM (SELECT vm.visited_at AS at, m.full_name AS manager, u2.full_name AS mr FROM visits vm LEFT JOIN users m ON m.id = vm.manager_id JOIN users u2 ON u2.id = vm.user_id WHERE vm.entity_type = '${kind}' AND vm.entity_id = ${a}.id AND vm.is_manager_call ORDER BY vm.visited_at DESC LIMIT 4) x)` : "'[]'::json"} AS mgr_recent,
         ${mgrOn ? `(SELECT m.full_name FROM visits vm JOIN users m ON m.id = vm.manager_id WHERE vm.entity_type = '${kind}' AND vm.entity_id = ${a}.id AND vm.is_manager_call ORDER BY vm.visited_at DESC LIMIT 1)` : 'NULL::text'} AS last_mgr_name,
         ${doc ? `COALESCE(d.rx_status IN ('RX', 'POTENTIAL'), FALSE)` : 'FALSE'} AS is_major,
         CASE WHEN s.last_mgr_at IS NULL THEN NULL ELSE ((now() AT TIME ZONE ${TZ})::date - (s.last_mgr_at AT TIME ZONE ${TZ})::date) END AS mgr_days_since,
         (SELECT u2.full_name FROM visits v2 JOIN users u2 ON u2.id = v2.user_id
-           WHERE v2.entity_type = '${kind}' AND v2.entity_id = ${a}.id AND v2.category IN ('visit', 'samples', 'gift')${userP ? ` AND v2.user_id = ${userP}` : ''}
+           WHERE v2.entity_type = '${kind}' AND v2.entity_id = ${a}.id AND v2.category IN ('visit', 'samples', 'gift') AND (v2.meet_status IS NULL OR v2.meet_status = 'met')${userP ? ` AND v2.user_id = ${userP}` : ''}
            ORDER BY v2.visited_at DESC LIMIT 1) AS last_mr,
         CASE WHEN s.last_visit_at IS NULL THEN NULL
              ELSE ((now() AT TIME ZONE ${TZ})::date - (s.last_visit_at AT TIME ZONE ${TZ})::date) END AS days_since
@@ -432,7 +441,7 @@ const coverageHandler = (mine) => async (req, res) => {
                ${mgrOn ? `MAX(v.visited_at) FILTER (WHERE v.is_manager_call) AS last_mgr_at,
                COUNT(DISTINCT (v.user_id, (v.visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE v.is_manager_call AND (v.visited_at AT TIME ZONE ${TZ})::date > (now() AT TIME ZONE ${TZ})::date - ${periodP}::int)::int AS mgr_period,
                COUNT(DISTINCT (v.user_id, (v.visited_at AT TIME ZONE ${TZ})::date)) FILTER (WHERE v.is_manager_call)::int AS mgr_total` : 'NULL::timestamptz AS last_mgr_at, 0 AS mgr_period, 0 AS mgr_total'}
-        FROM visits v WHERE v.entity_type = '${kind}' AND v.entity_id = ${a}.id AND v.category IN ('visit', 'samples', 'gift')${byMr}
+        FROM visits v WHERE v.entity_type = '${kind}' AND v.entity_id = ${a}.id AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')${byMr}
       ) s ON TRUE
       WHERE ${where.join(' AND ')}`;
   };
@@ -593,7 +602,7 @@ router.get('/visit-stages', async (req, res) => {
     const { rows } = await pool.query(
       `WITH days AS (
          SELECT v.entity_id, (v.visited_at AT TIME ZONE 'Asia/Kolkata')::date AS d${mr_id ? ', BOOL_OR(v.user_id = $3) AS by_mr' : ''}
-           FROM visits v WHERE v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift') GROUP BY v.entity_id, (v.visited_at AT TIME ZONE 'Asia/Kolkata')::date),
+           FROM visits v WHERE v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') GROUP BY v.entity_id, (v.visited_at AT TIME ZONE 'Asia/Kolkata')::date),
        ranked AS (SELECT entity_id, d${mr_id ? ', by_mr' : ''}, ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY d) AS n FROM days)
        SELECT n::int AS n, COUNT(*)::int AS doctors FROM ranked WHERE d BETWEEN $1::date AND $2::date AND n <= 3${mr_id ? ' AND by_mr' : ''} GROUP BY n`, p);
     const by = Object.fromEntries(rows.map(x => [x.n, x.doctors]));

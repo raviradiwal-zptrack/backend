@@ -52,16 +52,16 @@ router.post('/run', run);
 // Doctors with no chosen call days are never reminded. Returns null when there is nothing to say.
 async function compose(userId, kind, today) {
   const [tasks, docs] = await Promise.all([
-    pool.query(`SELECT title FROM wall_tasks WHERE user_id = $1 AND status = 'open' ORDER BY created_at, id`, [userId]),
+    pool.query(`SELECT title, (now() AT TIME ZONE 'Asia/Kolkata')::date - (created_at AT TIME ZONE 'Asia/Kolkata')::date AS age FROM wall_tasks WHERE user_id = $1 AND status = 'open' ORDER BY created_at, id`, [userId]),
     pool.query(`SELECT d.id, ${doctorLabel('d')} AS name, d.mr_days,
-                       EXISTS (SELECT 1 FROM visits v WHERE v.entity_type = 'doctor' AND v.entity_id = d.id AND v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date = $2::date) AS called
+                       EXISTS (SELECT 1 FROM visits v WHERE v.entity_type = 'doctor' AND v.entity_id = d.id AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${TZ})::date = $2::date) AS called
                   FROM doctors d WHERE d.flagged_invalid IS NOT TRUE AND d.rx_status IN ('RX', 'POTENTIAL') AND d.mr_days IS NOT NULL AND ${ownerIdOf('d')} = $1`, [userId, today])
   ]);
   const due = docs.rows.filter(d => scheduledOn(d.mr_days, today));
   const list = kind === 'evening' ? due.filter(d => !d.called) : due;
   const names = (a) => a.slice(0, 3).map(x => x.name).join(', ') + (a.length > 3 ? ` +${a.length - 3} more` : '');
   const bits = [];
-  if (tasks.rows.length) bits.push(`${tasks.rows.length} task${tasks.rows.length > 1 ? 's' : ''} from the admin: ${names(tasks.rows.map(t => ({ name: t.title })))}`);
+  if (tasks.rows.length) bits.push(`${tasks.rows.length} open task${tasks.rows.length > 1 ? 's' : ''} from the admin${Number(tasks.rows[0].age) >= 2 ? ` (oldest ${tasks.rows[0].age} days)` : ''}: ${names(tasks.rows.map(t => ({ name: t.title })))}`);
   if (list.length) bits.push(kind === 'evening' ? `${list.length} RX/Potential doctor${list.length > 1 ? 's' : ''} due today not called yet: ${names(list)}` : `${list.length} RX/Potential doctor${list.length > 1 ? 's' : ''} due today: ${names(list)}`);
   if (!bits.length) return null;
   return { title: kind === 'evening' ? 'Still to do today' : 'Today’s plan', body: bits.join('. '), url: '/#list', tag: `zv-${kind}` };

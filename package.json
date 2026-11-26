@@ -1,6 +1,6 @@
 {
   "name": "zivanta-tracker-api",
-  "version": "2.26.4",
+  "version": "2.26.8",
   "description": "Backend API for Zivanta field force doctor/chemist tracker",
   "main": "server.js",
   "scripts": {

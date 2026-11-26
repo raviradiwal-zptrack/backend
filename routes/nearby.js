@@ -10,7 +10,7 @@ router.use(requireAuth);
 
 // Extra facts the portal's map filters and pop-up use: who owns it, last call, mobile / chemist-link gaps, and (doctors) the commission type
 const extraCols = (a, kind, hasCt) => `, ${ownerIdOf(a)} AS owner_id, (trim(COALESCE(${a}.mobile_number, '')) <> '') AS has_mobile, ${a}.mobile_number,
-  (SELECT MAX(vx.visited_at) FROM visits vx WHERE vx.entity_type = '${kind}' AND vx.entity_id = ${a}.id AND vx.category IN ('visit', 'samples', 'gift')) AS last_visit_at${kind === 'doctor'
+  (SELECT MAX(vx.visited_at) FROM visits vx WHERE vx.entity_type = '${kind}' AND vx.entity_id = ${a}.id AND vx.category IN ('visit', 'samples', 'gift') AND (vx.meet_status IS NULL OR vx.meet_status = 'met')) AS last_visit_at${kind === 'doctor'
     ? `, (SELECT COUNT(*) FROM doctor_chemist_links lk WHERE lk.doctor_id = ${a}.id)::int AS chem_links, ${hasCt ? a + '.commission_type' : 'NULL::text'} AS commission_type, ${a}.doctor_commission_details`
     : ''}`;
 

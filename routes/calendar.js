@@ -31,9 +31,9 @@ router.get('/', requireStaff, async (req, res) => {
     const [work, loose, marks, users] = await Promise.all([
       pool.query(
         `SELECT wd.user_id, wd.work_date::text AS work_date, wd.day_type, wd.day_note, wd.mood, wd.mood_note, wd.status, wd.started_at, wd.ended_at, TRUE AS has_start,
-           (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift')
+           (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
               AND (v.visited_at AT TIME ZONE ${TZ})::date = wd.work_date)::int AS doctor_calls,
-           (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'chemist' AND v.category IN ('visit', 'samples', 'gift')
+           (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'chemist' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
               AND (v.visited_at AT TIME ZONE ${TZ})::date = wd.work_date)::int AS chemist_calls
          FROM work_days wd WHERE wd.work_date BETWEEN $1 AND $2${u('wd.user_id')} ORDER BY wd.work_date, wd.user_id`, p),
       // calls made on a day the MR never pressed Start Day
@@ -41,7 +41,7 @@ router.get('/', requireStaff, async (req, res) => {
         `SELECT v.user_id, (v.visited_at AT TIME ZONE ${TZ})::date::text AS work_date,
            COUNT(*) FILTER (WHERE v.entity_type = 'doctor')::int AS doctor_calls, COUNT(*) FILTER (WHERE v.entity_type = 'chemist')::int AS chemist_calls
          FROM visits v
-         WHERE v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1 AND $2${u('v.user_id')}
+         WHERE v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1 AND $2${u('v.user_id')}
            AND NOT EXISTS (SELECT 1 FROM work_days w WHERE w.user_id = v.user_id AND w.work_date = (v.visited_at AT TIME ZONE ${TZ})::date)
          GROUP BY 1, 2`, p),
       pool.query(
@@ -91,7 +91,7 @@ async function loadSummary({ from, to, uid, da }) {
     pool.query(
       `SELECT v.user_id, (v.visited_at AT TIME ZONE ${TZ})::date::text AS work_date,
          COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'doctor')::int AS doctor_calls, COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'chemist')::int AS chemist_calls
-       FROM visits v WHERE v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1 AND $2 AND v.user_id = ANY($3::int[]) GROUP BY 1, 2`, [from, to, ids]),
+       FROM visits v WHERE v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met') AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1 AND $2 AND v.user_id = ANY($3::int[]) GROUP BY 1, 2`, [from, to, ids]),
     pool.query(`SELECT mark_date::text AS mark_date, user_id, day_type FROM calendar_days WHERE mark_date BETWEEN $1 AND $2 AND (user_id IS NULL OR user_id = ANY($3::int[]))`, [from, to, ids])
   ]);
   return buildSummary({ from, to, today: istToday(), users: users.rows, work: work.rows, calls: calls.rows, marks: marks.rows, daMode: da });

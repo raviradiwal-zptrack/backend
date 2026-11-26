@@ -103,4 +103,6 @@ const PORT = process.env.PORT || 4000;
 app.use(errorHandler);
 process.on('unhandledRejection', (e) => console.error(JSON.stringify({ unhandledRejection: e && e.message })));
 
-app.listen(PORT, () => console.log(`Zivanta tracker API listening on port ${PORT}`));
+// The 'met' answer column is needed by the call counts, so make sure it exists before serving (safe to repeat).
+require('./db/pool').query('ALTER TABLE visits ADD COLUMN IF NOT EXISTS meet_status VARCHAR(10)').catch((e) => console.error('meet_status column check failed:', e.message))
+  .finally(() => app.listen(PORT, () => console.log(`Zivanta tracker API listening on port ${PORT}`)));

@@ -146,9 +146,9 @@ router.get('/recent', async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT wd.work_date::text AS work_date, wd.day_type, wd.day_note, wd.mood, wd.mood_note, wd.status, wd.started_at, wd.ended_at,
-         (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift')
+         (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'doctor' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
             AND (v.visited_at AT TIME ZONE 'Asia/Kolkata')::date = wd.work_date)::int AS doctor_calls,
-         (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'chemist' AND v.category IN ('visit', 'samples', 'gift')
+         (SELECT COUNT(DISTINCT v.entity_id) FROM visits v WHERE v.user_id = wd.user_id AND v.entity_type = 'chemist' AND v.category IN ('visit', 'samples', 'gift') AND (v.meet_status IS NULL OR v.meet_status = 'met')
             AND (v.visited_at AT TIME ZONE 'Asia/Kolkata')::date = wd.work_date)::int AS chemist_calls
        FROM work_days wd
        WHERE wd.user_id = $1 AND wd.work_date >= (now() AT TIME ZONE 'Asia/Kolkata')::date - 7
