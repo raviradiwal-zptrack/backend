@@ -79,19 +79,25 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/chemists/:id  (includes attached doctors with their specific products, plus stock summary)
-// GET /api/chemists/similar?store_name=&locality=  — is this chemist already in the list? (asked before a NEW chemist is saved)
+// GET /api/chemists/similar?store_name=&locality=&mobile_number=  — is this chemist already in the list? (asked before a NEW chemist is saved)
+// Flagged if the store name matches in the same (or a blank) locality, OR the mobile number is the same. Each result says why.
 router.get('/similar', async (req, res) => {
   const key = nameKey(req.query.store_name);
-  if (key.length < 3) return res.json([]);
+  const nameOk = key.length >= 3;
+  const mob = normalizeIndianMobile(req.query.mobile_number).value || null;
+  if (!nameOk && !mob) return res.json([]);
   const loc = lowerTrim(req.query.locality);
   try {
     const { rows } = await pool.query(
-      `SELECT c.id, c.store_name, c.chemist_name, c.locality, ${chemistLabel('c')} AS display_name, ${chemistOwner('c')} AS added_by_name, c.created_at
-         FROM chemists c
-        WHERE c.flagged_invalid IS NOT TRUE AND ${nameKeySql('c.store_name')} = $1
-          AND ( $2::text = '' OR COALESCE(btrim(c.locality), '') = '' OR lower(btrim(c.locality)) = $2::text )
-        ORDER BY c.created_at DESC LIMIT 5`,
-      [key, loc]
+      `SELECT * FROM (
+         SELECT c.id, c.store_name, c.chemist_name, c.locality, ${chemistLabel('c')} AS display_name, ${chemistOwner('c')} AS added_by_name, c.created_at,
+                ($4::boolean AND ${nameKeySql('c.store_name')} = $1
+                  AND ( $2::text = '' OR COALESCE(btrim(c.locality), '') = '' OR lower(btrim(c.locality)) = $2::text )) AS name_match,
+                ($3::text IS NOT NULL AND right(regexp_replace(COALESCE(c.mobile_number, ''), '[^0-9]', '', 'g'), 10) = $3::text) AS mobile_match
+           FROM chemists c WHERE c.flagged_invalid IS NOT TRUE) x
+        WHERE name_match OR mobile_match
+        ORDER BY mobile_match DESC, created_at DESC LIMIT 5`,
+      [key, loc, mob, nameOk]
     );
     res.json(rows);
   } catch (err) {

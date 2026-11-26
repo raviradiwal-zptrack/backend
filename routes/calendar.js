@@ -72,20 +72,47 @@ router.get('/summary', requireStaff, async (req, res) => {
   if (req.query.user_id && !isId(req.query.user_id)) return res.status(400).json({ error: 'user_id must be a number' });
   const uid = req.query.user_id ? Number(req.query.user_id) : null;
   try {
-    const users = uid
-      ? await pool.query('SELECT id, full_name, role FROM users WHERE id = $1', [uid])
-      : await pool.query(`SELECT id, full_name, role FROM users WHERE active = TRUE AND role = 'mr' ORDER BY full_name`);
-    const ids = users.rows.map(u => u.id);
-    if (!ids.length) return res.json(buildSummary({ from, to, today: istToday(), users: [], work: [], calls: [], marks: [], daMode: req.query.da }));
-    const [work, calls, marks] = await Promise.all([
-      pool.query('SELECT user_id, work_date::text AS work_date, day_type FROM work_days WHERE work_date BETWEEN $1 AND $2 AND user_id = ANY($3::int[])', [from, to, ids]),
-      pool.query(
-        `SELECT v.user_id, (v.visited_at AT TIME ZONE ${TZ})::date::text AS work_date,
-           COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'doctor')::int AS doctor_calls, COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'chemist')::int AS chemist_calls
-         FROM visits v WHERE v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1 AND $2 AND v.user_id = ANY($3::int[]) GROUP BY 1, 2`, [from, to, ids]),
-      pool.query(`SELECT mark_date::text AS mark_date, user_id, day_type FROM calendar_days WHERE mark_date BETWEEN $1 AND $2 AND (user_id IS NULL OR user_id = ANY($3::int[]))`, [from, to, ids])
-    ]);
-    res.json(buildSummary({ from, to, today: istToday(), users: users.rows, work: work.rows, calls: calls.rows, marks: marks.rows, daMode: req.query.da }));
+    res.json(await loadSummary({ from, to, uid, da: req.query.da }));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Fetch failed' });
+  }
+});
+
+// One query set for both the portal's Month summary and the MR's own "My month" (the same rules, so the two always agree).
+async function loadSummary({ from, to, uid, da }) {
+  const users = uid
+    ? await pool.query('SELECT id, full_name, role FROM users WHERE id = $1', [uid])
+    : await pool.query(`SELECT id, full_name, role FROM users WHERE active = TRUE AND role = 'mr' ORDER BY full_name`);
+  const ids = users.rows.map(u => u.id);
+  if (!ids.length) return buildSummary({ from, to, today: istToday(), users: [], work: [], calls: [], marks: [], daMode: da });
+  const [work, calls, marks] = await Promise.all([
+    pool.query('SELECT user_id, work_date::text AS work_date, day_type FROM work_days WHERE work_date BETWEEN $1 AND $2 AND user_id = ANY($3::int[])', [from, to, ids]),
+    pool.query(
+      `SELECT v.user_id, (v.visited_at AT TIME ZONE ${TZ})::date::text AS work_date,
+         COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'doctor')::int AS doctor_calls, COUNT(DISTINCT v.entity_id) FILTER (WHERE v.entity_type = 'chemist')::int AS chemist_calls
+       FROM visits v WHERE v.category IN ('visit', 'samples', 'gift') AND (v.visited_at AT TIME ZONE ${TZ})::date BETWEEN $1 AND $2 AND v.user_id = ANY($3::int[]) GROUP BY 1, 2`, [from, to, ids]),
+    pool.query(`SELECT mark_date::text AS mark_date, user_id, day_type FROM calendar_days WHERE mark_date BETWEEN $1 AND $2 AND (user_id IS NULL OR user_id = ANY($3::int[]))`, [from, to, ids])
+  ]);
+  return buildSummary({ from, to, today: istToday(), users: users.rows, work: work.rows, calls: calls.rows, marks: marks.rows, daMode: da });
+}
+
+// GET /api/calendar/my-month?month=2026-11   (every signed-in user; it is always YOUR OWN month)
+// Days worked, daily-allowance days, leave and calls, so an MR does not have to ask the manager.
+router.get('/my-month', async (req, res) => {
+  const month = req.query.month || istToday().slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'month must look like 2026-11' });
+  const y = +month.slice(0, 4), m = +month.slice(5, 7);
+  const from = `${month}-01`, to = `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+  try {
+    const sum = await loadSummary({ from, to, uid: req.user.id });
+    const r = sum.rows[0];
+    if (!r) return res.json({ month, from, to, today: istToday(), found: false });
+    res.json({ month, from, to, today: istToday(), found: true,
+      working_days: r.working_days, worked_days: r.worked_days, da_days: r.da_days, field_days: r.field_days,
+      paid_leave: r.paid_leave, lwp: r.lwp, holidays: r.holidays, sundays: r.sundays, not_marked: r.not_marked,
+      doctor_calls: r.doctor_calls, chemist_calls: r.chemist_calls,
+      leave_dates: r.leave_dates, lwp_dates: r.lwp_dates, not_marked_dates: r.not_marked_dates });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Fetch failed' });

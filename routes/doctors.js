@@ -150,21 +150,27 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/doctors/:id  (includes attached chemists, each with the specific products linked through them)
-// GET /api/doctors/similar?name=&hospital_name=&locality=  — is this doctor already in the list? (asked before a NEW doctor is saved)
-// Same name (capitals, spaces and dots ignored) AND the same locality or clinic — or a locality that is blank on either side.
+// GET /api/doctors/similar?name=&hospital_name=&locality=&mobile_number=  — is this doctor already in the list? (asked before a NEW doctor is saved)
+// A doctor is flagged if EITHER the name matches (capitals, spaces and dots ignored) AND the locality or clinic is the same (or a locality is blank on either side),
+// OR the mobile number is the same. Each result says why: name_match / mobile_match.
 router.get('/similar', async (req, res) => {
   const key = nameKey(req.query.name);
-  if (key.replace(/^dr/, '').length < 3) return res.json([]);          // too little typed to compare
+  const nameOk = key.replace(/^dr/, '').length >= 3;                       // too little typed to compare names
+  const mob = normalizeIndianMobile(req.query.mobile_number).value || null; // a half-typed number is ignored
+  if (!nameOk && !mob) return res.json([]);
   const loc = lowerTrim(req.query.locality), hosp = lowerTrim(req.query.hospital_name);
   try {
     const { rows } = await pool.query(
-      `SELECT d.id, d.name, d.hospital_name, d.speciality, d.locality, ${doctorOwner('d')} AS added_by_name, d.created_at
-         FROM doctors d
-        WHERE d.flagged_invalid IS NOT TRUE AND ${nameKeySql('d.name')} = $1
-          AND ( $2::text = '' OR COALESCE(btrim(d.locality), '') = '' OR lower(btrim(d.locality)) = $2::text
-                OR ($3::text <> '' AND lower(btrim(d.hospital_name)) = $3::text) )
-        ORDER BY d.created_at DESC LIMIT 5`,
-      [key, loc, hosp]
+      `SELECT * FROM (
+         SELECT d.id, d.name, d.hospital_name, d.speciality, d.locality, ${doctorOwner('d')} AS added_by_name, d.created_at,
+                ($5::boolean AND ${nameKeySql('d.name')} = $1
+                  AND ( $2::text = '' OR COALESCE(btrim(d.locality), '') = '' OR lower(btrim(d.locality)) = $2::text
+                        OR ($3::text <> '' AND lower(btrim(d.hospital_name)) = $3::text) )) AS name_match,
+                ($4::text IS NOT NULL AND right(regexp_replace(COALESCE(d.mobile_number, ''), '[^0-9]', '', 'g'), 10) = $4::text) AS mobile_match
+           FROM doctors d WHERE d.flagged_invalid IS NOT TRUE) x
+        WHERE name_match OR mobile_match
+        ORDER BY mobile_match DESC, created_at DESC LIMIT 5`,
+      [key, loc, hosp, mob, nameOk]
     );
     res.json(rows);
   } catch (err) {

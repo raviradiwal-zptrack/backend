@@ -91,6 +91,41 @@ function buildFilter(req) {
   return { cte, params, from, to };
 }
 
+// GET /api/reports/call-stats?from=&to=&user_id=&entity_type=&category=&area=&city=&location=...   (Admin / Super User)
+// The numbers behind the charts on the Calls report. It takes the SAME filters as /visits, so the charts always match the list.
+// "One call" = one MR calling one doctor / chemist on one day (gifts are not calls). Times are Indian time.
+router.get('/call-stats', requireStaff, async (req, res) => {
+  const f = buildFilter(req);
+  if (f.error) return res.status(400).json({ error: f.error });
+  try {
+    const q = await pool.query(
+      `${f.cte},
+       calls AS (SELECT user_id, mr_name, (visited_at AT TIME ZONE ${TZ})::date AS d, entity_type, entity_id, MIN(visited_at) AS first_at, MAX(visited_at) AS last_at
+                   FROM filtered WHERE category <> 'gift' GROUP BY 1, 2, 3, 4, 5),
+       days AS (SELECT user_id, mr_name, d, COUNT(*)::int AS calls, MIN(first_at) AS first_at, MAX(last_at) AS last_at FROM calls GROUP BY 1, 2, 3)
+       SELECT 'day' AS kind, d::text AS k, NULL::int AS user_id, NULL::text AS mr_name, SUM(calls)::int AS calls, COUNT(*)::int AS days_worked,
+              NULL::float AS avg_first_min, NULL::float AS avg_last_min, NULL::float AS avg_span_min
+         FROM days GROUP BY d
+       UNION ALL
+       SELECT 'mr', NULL, user_id, MIN(mr_name), SUM(calls)::int, COUNT(*)::int,
+              AVG(EXTRACT(EPOCH FROM (first_at AT TIME ZONE ${TZ})::time) / 60)::float,
+              AVG(EXTRACT(EPOCH FROM (last_at AT TIME ZONE ${TZ})::time) / 60)::float,
+              AVG(EXTRACT(EPOCH FROM (last_at - first_at)) / 60) FILTER (WHERE calls > 1)::float
+         FROM days GROUP BY user_id`, f.params);
+    const num = (x) => (x == null ? null : Math.round(x));
+    res.json({
+      from: f.from, to: f.to,
+      per_day: q.rows.filter(r => r.kind === 'day').sort((a, b) => (a.k < b.k ? -1 : 1)).map(r => ({ date: r.k, calls: r.calls, mrs: r.days_worked })),
+      per_mr: q.rows.filter(r => r.kind === 'mr').sort((a, b) => b.calls - a.calls).map(r => ({
+        user_id: r.user_id, mr_name: r.mr_name, calls: r.calls, days_worked: r.days_worked,
+        avg_first_call_min: num(r.avg_first_min), avg_last_call_min: num(r.avg_last_min), avg_span_min: num(r.avg_span_min) }))
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Fetch failed' });
+  }
+});
+
 // GET /api/reports/visits?from=&to=&entity_type=&category=&user_id=&area=
 //     &sample_product_id=&stock_product_id=&limit=&offset=
 router.get('/visits', async (req, res) => {
