@@ -1,0 +1,22 @@
+-- v1.3.0: every visit now requires a location + verification selfie.
+-- This is enforced at the API layer (routes/visits.js rejects a POST
+-- missing lat/lng/photo_url) rather than a hard DB constraint, so that
+-- historical rows from before this version (which may have NULL lat/lng/
+-- photo_url on later-visit comments) don't break.
+--
+-- No schema change is required — the visits table already has lat, lng,
+-- and photo_url columns from earlier versions. This file exists only to
+-- mark the version boundary and offer optional stricter enforcement.
+--
+-- If you want to HARD-enforce this at the database level too (rejecting
+-- any insert missing these fields, even one that bypassed the API),
+-- you can add a CHECK constraint — but only do this after confirming you
+-- have no legitimate historical rows with NULLs you want to keep querying
+-- freely, since existing NULL rows are unaffected by a CHECK (it only
+-- applies to future inserts/updates), so it's generally safe to add:
+--
+-- ALTER TABLE visits ADD CONSTRAINT chk_visits_geotag_required
+--   CHECK (lat IS NOT NULL AND lng IS NOT NULL AND photo_url IS NOT NULL);
+--
+-- Left commented out by default since it's optional hardening, not
+-- required for the feature to work.
