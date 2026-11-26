@@ -226,6 +226,7 @@ router.post('/tasks/bulk', requireAdmin, async (req, res) => {
     if (!u.rows[0]) return res.status(400).json({ error: 'Choose an active team member.' });
     const values = [], marks = lines.map((t, i) => { values.push(Number(b.user_id), t, req.user.id); return `($${i * 3 + 1}, $${i * 3 + 2}, $${i * 3 + 3})`; });
     const { rows } = await pool.query(`INSERT INTO wall_tasks (user_id, title, created_by) VALUES ${marks.join(', ')} RETURNING id, title`, values);
+    try { const push = require('../utils/push'); if (push.available()) push.sendToUser(Number(b.user_id), { title: rows.length > 1 ? `${rows.length} new tasks from the admin` : 'New task from the admin', body: rows.slice(0, 3).map(t => t.title).join('; '), url: '/#list', tag: 'zv-task' }).catch(() => {}); } catch (e) { /* the tasks are saved either way */ }
     res.status(201).json({ created: rows.length, mr_name: u.rows[0].full_name, tasks: rows });
   } catch (err) { if (err.code === '42P01') return res.status(503).json({ error: 'The database needs the v2.19 upgrade first (see the update guide).' }); console.error(err); res.status(500).json({ error: 'Save failed' }); }
 });

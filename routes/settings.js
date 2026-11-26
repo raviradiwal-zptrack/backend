@@ -5,6 +5,12 @@ const { getSettings, validateSettings, saveSettings } = require('../utils/settin
 const router = express.Router();
 router.use(requireAuth);
 
+// GET /api/settings/quick-responses  (everyone signed in): the one-tap phrases on the MR's call screen
+router.get('/quick-responses', async (req, res) => {
+  try { res.json({ items: (await getSettings()).quick_responses.items }); }
+  catch (err) { console.error(err); res.status(500).json({ error: 'Fetch failed' }); }
+});
+
 // GET /api/settings  (Admin and Super User)
 router.get('/', requireStaff, async (req, res) => {
   try { res.json(await getSettings(true)); }

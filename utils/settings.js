@@ -4,7 +4,9 @@ const pool = require('../db/pool');
 const DEFAULTS = {
   call_location: { enabled: true, max_m: 500 },                                 // flag a call made further than this from the saved location
   visit_frequency: { doctor_core: 14, doctor_non_core: 30, chemist: 14 },       // a doctor / chemist is "due" after this many days without a call
-  alerts: { start_by: '10:30', end_by: '20:00', low_sample: 20 }                // alert when an MR has not started / ended the day by then, or holds this few samples
+  alerts: { start_by: '10:30', end_by: '20:00', low_sample: 20 },               // alert when an MR has not started / ended the day by then, or holds this few samples
+  reminders: { enabled: true, morning: '09:00', evening: '17:00' },             // phone reminders: tasks the Admin gave + RX / Potential doctors due today
+  quick_responses: { items: ['Prescriptions on-going', 'Less patient flow', 'Ok. Let’s see', 'Need manager call', 'No requirement. Activity full', 'Stock is full', 'Standard company products only', 'Discuss activity with manager', 'Keep follow-up'] }   // one-tap phrases on the call screen
 };
 let cache = null, at = 0;
 
@@ -44,6 +46,21 @@ function validateSettings(b) {
     if (!TIME_RE.test(String(a.start_by || '')) || !TIME_RE.test(String(a.end_by || ''))) return { error: 'Alert times must look like 10:30.' };
     if (!int(Number(a.low_sample), 0, 100000)) return { error: 'The low sample level must be a whole number.' };
     values.alerts = { start_by: a.start_by, end_by: a.end_by, low_sample: Number(a.low_sample) };
+  }
+  if (b.reminders !== undefined) {
+    const r = b.reminders || {};
+    if (typeof r.enabled !== 'boolean') return { error: 'Reminders: choose On or Off.' };
+    if (!TIME_RE.test(String(r.morning || '')) || !TIME_RE.test(String(r.evening || ''))) return { error: 'Reminder times must look like 09:00.' };
+    if (r.morning >= r.evening) return { error: 'The morning reminder must be earlier than the evening reminder.' };
+    values.reminders = { enabled: r.enabled, morning: r.morning, evening: r.evening };
+  }
+  if (b.quick_responses !== undefined) {
+    const raw = Array.isArray((b.quick_responses || {}).items) ? b.quick_responses.items : [];
+    const items = [], seen = new Set();
+    for (const x of raw) { const t = String(x == null ? '' : x).replace(/\s+/g, ' ').trim(); if (t && !seen.has(t.toLowerCase())) { seen.add(t.toLowerCase()); items.push(t); } }
+    if (items.length > 24) return { error: 'At most 24 quick responses.' };
+    if (items.some(t => t.length > 60)) return { error: 'Each quick response must be 60 characters or fewer.' };
+    values.quick_responses = { items };
   }
   if (!Object.keys(values).length) return { error: 'Nothing to save.' };
   return { values };

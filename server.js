@@ -48,7 +48,7 @@ app.use('/api', auditMiddleware);   // the audit log: who changed or deleted wha
 // Health check. It also says whether the database has everything this version needs, so a missed upgrade shows up as a clear message
 // (the admin portal shows a red banner) instead of a screen that just says "Fetch failed".
 const NEEDS = {
-  tables: ['app_settings', 'audit_log', 'call_plan', 'mr_targets', 'mr_sample_issues', 'chemist_stock_events', 'daily_messages', 'visit_reminders', 'wall_tasks'],
+  tables: ['app_settings', 'audit_log', 'call_plan', 'mr_targets', 'mr_sample_issues', 'chemist_stock_events', 'daily_messages', 'visit_reminders', 'wall_tasks', 'push_subscriptions', 'push_log'],
   columns: [['visits', 'distance_m'], ['visits', 'location_status'], ['visits', 'client_request_id'], ['users', 'selfie_mandatory'], ['doctors', 'owner_id'], ['chemists', 'owner_id'], ['doctors', 'commission_type'], ['chemists', 'is_dummy'], ['visits', 'is_manager_call']]
 };
 let schemaCache = null, schemaAt = 0;
@@ -97,6 +97,7 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/commission', commissionRoutes);
 app.use('/api/team', require('./routes/team'));
 app.use('/api/calendar', calendarRoutes);
+app.use('/api/push', require('./routes/push'));
 
 const PORT = process.env.PORT || 4000;
 app.use(errorHandler);
