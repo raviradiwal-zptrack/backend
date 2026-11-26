@@ -7,7 +7,7 @@ router.use(requireAuth);
 
 // GET /api/settings/quick-responses  (everyone signed in): the one-tap phrases on the MR's call screen
 router.get('/quick-responses', async (req, res) => {
-  try { res.json({ items: (await getSettings()).quick_responses.items }); }
+  try { const q = (await getSettings()).quick_responses; res.json({ enabled: q.enabled, show_first: q.show_first, items: q.items.filter(x => x.on).map(x => x.text) }); }
   catch (err) { console.error(err); res.status(500).json({ error: 'Fetch failed' }); }
 });
 

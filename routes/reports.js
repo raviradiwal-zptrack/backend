@@ -258,10 +258,10 @@ router.get('/history', requireStaff, async (req, res) => {
            WHERE dp.doctor_id = $1 ORDER BY p."range" NULLS LAST, p.name`, [Number(id)])).rows
       : [];
 
-    const mgrOn = await hasColumn('visits', 'is_manager_call');
+    const mgrOn = await hasColumn('visits', 'is_manager_call'), meetOn = await hasColumn('visits', 'meet_status');
     const [rows, count] = await Promise.all([
       pool.query(
-        `SELECT v.id, v.user_id, u.full_name AS mr_name, v.comment_text, v.photo_url, v.category, v.lat, v.lng, v.is_first_visit, v.doctor_rx_status_at_time, v.visited_at,${mgrOn ? ' v.is_manager_call, (SELECT m.full_name FROM users m WHERE m.id = v.manager_id) AS manager_name,' : ''}
+        `SELECT v.id, v.user_id, u.full_name AS mr_name, v.comment_text, v.photo_url, v.category, v.lat, v.lng, v.is_first_visit, v.doctor_rx_status_at_time, v.visited_at,${meetOn ? ' v.meet_status,' : ''}${mgrOn ? ' v.is_manager_call, (SELECT m.full_name FROM users m WHERE m.id = v.manager_id) AS manager_name,' : ''}
            (SELECT COALESCE(json_agg(json_build_object('product', p.name, 'quantity', vs.quantity) ORDER BY p.name), '[]'::json)
               FROM visit_samples vs JOIN products p ON p.id = vs.product_id WHERE vs.visit_id = v.id) AS samples,
            (SELECT COALESCE(json_agg(json_build_object('product', p.name, 'type', l.entry_type, 'quantity', l.quantity) ORDER BY l.logged_at), '[]'::json)
@@ -416,7 +416,7 @@ const coverageHandler = (mine) => async (req, res) => {
         s.last_mgr_at, COALESCE(s.mgr_period, 0) AS mgr_period, COALESCE(s.mgr_total, 0) AS mgr_total,
         ${mgrOn ? `(SELECT COALESCE(json_agg(x ORDER BY x.at DESC), '[]'::json) FROM (SELECT vm.visited_at AS at, m.full_name AS manager, u2.full_name AS mr FROM visits vm LEFT JOIN users m ON m.id = vm.manager_id JOIN users u2 ON u2.id = vm.user_id WHERE vm.entity_type = '${kind}' AND vm.entity_id = ${a}.id AND vm.is_manager_call ORDER BY vm.visited_at DESC LIMIT 4) x)` : "'[]'::json"} AS mgr_recent,
         ${mgrOn ? `(SELECT m.full_name FROM visits vm JOIN users m ON m.id = vm.manager_id WHERE vm.entity_type = '${kind}' AND vm.entity_id = ${a}.id AND vm.is_manager_call ORDER BY vm.visited_at DESC LIMIT 1)` : 'NULL::text'} AS last_mgr_name,
-        ${doc ? `COALESCE(d.rx_status = 'RX', FALSE)` : 'FALSE'} AS is_major,
+        ${doc ? `COALESCE(d.rx_status IN ('RX', 'POTENTIAL'), FALSE)` : 'FALSE'} AS is_major,
         CASE WHEN s.last_mgr_at IS NULL THEN NULL ELSE ((now() AT TIME ZONE ${TZ})::date - (s.last_mgr_at AT TIME ZONE ${TZ})::date) END AS mgr_days_since,
         (SELECT u2.full_name FROM visits v2 JOIN users u2 ON u2.id = v2.user_id
            WHERE v2.entity_type = '${kind}' AND v2.entity_id = ${a}.id AND v2.category IN ('visit', 'samples', 'gift')${userP ? ` AND v2.user_id = ${userP}` : ''}

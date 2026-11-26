@@ -6,8 +6,15 @@ const DEFAULTS = {
   visit_frequency: { doctor_core: 14, doctor_non_core: 30, chemist: 14 },       // a doctor / chemist is "due" after this many days without a call
   alerts: { start_by: '10:30', end_by: '20:00', low_sample: 20 },               // alert when an MR has not started / ended the day by then, or holds this few samples
   reminders: { enabled: true, morning: '09:00', evening: '17:00' },             // phone reminders: tasks the Admin gave + RX / Potential doctors due today
-  quick_responses: { items: ['Prescriptions on-going', 'Less patient flow', 'Ok. Let’s see', 'Need manager call', 'No requirement. Activity full', 'Stock is full', 'Standard company products only', 'Discuss activity with manager', 'Keep follow-up'] }   // one-tap phrases on the call screen
+  quick_responses: { enabled: true, show_first: 4, items: ['Prescriptions on-going', 'Less patient flow', 'Ok. Let’s see', 'Need manager call', 'No requirement. Activity full', 'Stock is full', 'Standard company products only', 'Discuss activity with manager', 'Keep follow-up'] }   // one-tap phrases on the call screen: on/off, how many show at first, the phrases (each can be switched off)
 };
+// phrases are stored as {text, on}; an older save (plain texts) is upgraded here
+function normalizeQR(q) {
+  q = q || {};
+  const items = (Array.isArray(q.items) ? q.items : []).map(x => (typeof x === 'string' ? { text: x, on: true } : { text: String((x && x.text) || ''), on: !(x && x.on === false) }));
+  const n = Number(q.show_first);
+  return { enabled: q.enabled !== false, show_first: Number.isInteger(n) && n >= 1 && n <= 24 ? n : 4, items };
+}
 let cache = null, at = 0;
 
 async function getSettings(force) {
@@ -17,6 +24,7 @@ async function getSettings(force) {
   catch (e) { if (e.code !== '42P01') throw e; }                                // not upgraded yet: the defaults apply
   const out = JSON.parse(JSON.stringify(DEFAULTS));
   rows.forEach(r => { if (out[r.key] && r.value && typeof r.value === 'object') Object.assign(out[r.key], r.value); });
+  out.quick_responses = normalizeQR(out.quick_responses);
   cache = out; at = Date.now();
   return out;
 }
@@ -55,12 +63,17 @@ function validateSettings(b) {
     values.reminders = { enabled: r.enabled, morning: r.morning, evening: r.evening };
   }
   if (b.quick_responses !== undefined) {
-    const raw = Array.isArray((b.quick_responses || {}).items) ? b.quick_responses.items : [];
+    const q = b.quick_responses || {}, raw = Array.isArray(q.items) ? q.items : [];
     const items = [], seen = new Set();
-    for (const x of raw) { const t = String(x == null ? '' : x).replace(/\s+/g, ' ').trim(); if (t && !seen.has(t.toLowerCase())) { seen.add(t.toLowerCase()); items.push(t); } }
-    if (items.length > 24) return { error: 'At most 24 quick responses.' };
-    if (items.some(t => t.length > 60)) return { error: 'Each quick response must be 60 characters or fewer.' };
-    values.quick_responses = { items };
+    for (const x of raw) {
+      const t = String(typeof x === 'string' ? x : (x && x.text) || '').replace(/\s+/g, ' ').trim();
+      if (t && !seen.has(t.toLowerCase())) { seen.add(t.toLowerCase()); items.push({ text: t, on: typeof x === 'string' ? true : x.on !== false }); }
+    }
+    if (items.length > 40) return { error: 'At most 40 quick responses.' };
+    if (items.some(t => t.text.length > 60)) return { error: 'Each quick response must be 60 characters or fewer.' };
+    const n = Number(q.show_first === undefined ? 4 : q.show_first);
+    if (!Number.isInteger(n) || n < 1 || n > 24) return { error: 'Show at first: a number from 1 to 24.' };
+    values.quick_responses = { enabled: q.enabled !== false, show_first: n, items };
   }
   if (!Object.keys(values).length) return { error: 'Nothing to save.' };
   return { values };

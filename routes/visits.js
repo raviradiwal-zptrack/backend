@@ -104,9 +104,9 @@ router.post('/', async (req, res) => {
   if (req.body.is_manager_call === true || req.body.is_manager_call === 'true') {
     if (cat !== 'visit') return res.status(400).json({ error: 'Only a visit can be marked as a manager call.' });
     if (!(await hasColumn('visits', 'is_manager_call'))) return res.status(409).json({ error: 'Manager calls need the latest database upgrade (UPGRADE-v2.22-to-v2.23.0.sql).' });
-    if (entity_type !== 'doctor') return res.status(400).json({ error: 'A manager call can only be logged for an RX doctor.' });
+    if (entity_type !== 'doctor') return res.status(400).json({ error: 'A manager call can only be logged for an RX or Potential doctor.' });
     const rxChk = await pool.query(`SELECT rx_status FROM doctors WHERE id = $1`, [Number(entity_id)]);
-    if (!rxChk.rows[0] || rxChk.rows[0].rx_status !== 'RX') return res.status(400).json({ error: 'A manager call can only be logged for an RX doctor.' });
+    if (!rxChk.rows[0] || !['RX', 'POTENTIAL'].includes(rxChk.rows[0].rx_status)) return res.status(400).json({ error: 'A manager call can only be logged for an RX or Potential doctor.' });
     isMgr = true;
     if (req.body.manager_id !== undefined && req.body.manager_id !== null && req.body.manager_id !== '') {
       if (!/^\d+$/.test(String(req.body.manager_id))) return res.status(400).json({ error: 'Choose the manager from the list.' });
@@ -117,6 +117,12 @@ router.post('/', async (req, res) => {
       const any = await pool.query(`SELECT 1 FROM users WHERE active = TRUE AND role IN ('super','admin') LIMIT 1`);
       if (any.rows[0]) return res.status(400).json({ error: 'Choose which manager made this call with you.' });
     }
+  }
+  // "Did you meet the doctor?": met | not_met | assistant (optional for older apps; the column exists after the v2.26 database script)
+  let meet = null;
+  if (req.body.meet_status !== undefined && req.body.meet_status !== null && req.body.meet_status !== '') {
+    if (!['met', 'not_met', 'assistant'].includes(req.body.meet_status)) return res.status(400).json({ error: "meet_status must be 'met', 'not_met' or 'assistant'." });
+    if (cat === 'visit' && (await hasColumn('visits', 'meet_status'))) meet = req.body.meet_status;
   }
   const sourceIn = req.body.photo_source;
   if (sourceIn !== undefined && sourceIn !== null && !['camera', 'gallery'].includes(sourceIn)) {
@@ -204,12 +210,13 @@ router.post('/', async (req, res) => {
       }
     }
 
-    const mgrCols = isMgr ? ', is_manager_call, manager_id' : '', mgrVals = isMgr ? ', TRUE, $16' : '';
+    const mgrCols = (isMgr ? ', is_manager_call, manager_id' : '') + (meet ? ', meet_status' : ''), mgrVals = (isMgr ? ', TRUE, $16' : '') + (meet ? `, $${isMgr ? 17 : 16}` : '');
     const insertSql = `INSERT INTO visits (entity_type, entity_id, user_id, comment_text, photo_url, visited_at, lat, lng, is_first_visit, category, doctor_rx_status_at_time, photo_source, photo_uploaded_at, distance_m, location_status, client_request_id${mgrCols})
        VALUES ($1,$2,$3,$4,$5, COALESCE($6, now()), $7, $8, $9, $10, $11, $12, CASE WHEN $5::text IS NULL THEN NULL ELSE now() END, $13, $14, $15${mgrVals}) RETURNING *`;
     const insertParams = [entity_type, entity_id, req.user.id, comment_text || null, photo_url || null,
        visited_at || null, lat ?? null, lng ?? null, is_first_visit, cat, doctor_rx_status_at_time, photo_source, distance_m, location_status, crid];
     if (isMgr) insertParams.push(mgrId);
+    if (meet) insertParams.push(meet);
 
     if (cat === 'samples') {
       // visit + its sample lines are saved together or not at all
